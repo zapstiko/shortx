@@ -70,6 +70,11 @@ Download the latest archive for your OS/architecture from the
 go install github.com/zapstiko/shortx@latest
 ```
 
+> Note: the public Go module proxy still caches earlier tags of this module
+> (`v1.0.1`–`v1.0.6`), so `@latest` currently installs the cached `v1.0.6`
+> build instead of the `v1.0.0` release. For the current `v1.0.0` release use a
+> pre-built binary or build from source (below).
+
 ### From source
 
 ```bash
@@ -97,6 +102,10 @@ installed (`~/go/bin/shortx`, `/usr/local/bin/shortx`,
 4. swaps the binary into place and keeps the previous version next to it as
    `<binary>.old` (`shortx.old`, or `shortx.exe.old` on Windows) for manual
    rollback.
+
+`--update` always converges on the latest GitHub release: a build that is older
+than the release, or newer than it (for example a local development build or a
+build installed with `go install`), is replaced by the official release binary.
 
 If ShortX is installed in a write-protected directory, re-run with elevated
 privileges (for example `sudo "$(command -v shortx)" --update`). Set
@@ -282,7 +291,7 @@ shortx --version
 | `--method METHOD` | Force the HTTP method used for wildcard probes |
 | `--suffix SUFFIX` | Force the suffix appended to wildcard probes (`--suffix=` forces an empty suffix) |
 | `--chars CHARS` | Filename characters to enumerate (default `ETAOINSHRDLUCMFWYPVBGKJQXZ0123456789-_$!~#'&()@^{}`) |
-| `--ext-chars CHARS` | Extension characters to enumerate (default: same as `--chars`) |
+| `--ext-chars CHARS` | Extension characters to enumerate (default: the built-in default set) |
 | `-n, --no-recurse` | Do not scan discovered directories |
 | `--depth N` | Maximum recursion depth (default `4`; `0` = root only) |
 

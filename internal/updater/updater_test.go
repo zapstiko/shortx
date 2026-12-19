@@ -373,7 +373,7 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 	dir := t.TempDir()
 	exe := writeFakeExe(t, dir, "shortx", "old-binary")
 
-	for _, current := range []string{"9.9.9", "v9.9.9", "10.0.0"} {
+	for _, current := range []string{"9.9.9", "v9.9.9"} {
 		var out bytes.Buffer
 		res, err := Update(context.Background(), Options{
 			CurrentVersion: current,
@@ -401,6 +401,57 @@ func TestUpdateAlreadyUpToDate(t *testing.T) {
 	}
 	if _, err := os.Stat(exe + ".old"); !os.IsNotExist(err) {
 		t.Errorf("unexpected .old backup created")
+	}
+}
+
+func TestUpdateReplacesNewerBuild(t *testing.T) {
+	// A go-install build from the Go module proxy cache can report a newer
+	// version (e.g. v1.0.6) than the latest GitHub release (v1.0.0).
+	// "shortx --update" must converge to the latest release in that case too.
+	f := &fakeRelease{
+		tag:           "v1.0.0",
+		binaryContent: "release-binary-v1.0.0",
+		htmlURL:       "https://github.com/zapstiko/shortx/releases/tag/v1.0.0",
+	}
+	srv := newFakeReleaseServer(t, f)
+	dir := resolvedTempDir(t)
+	exe := writeFakeExe(t, dir, "shortx", "go-install-binary-v1.0.6")
+
+	var out bytes.Buffer
+	res, err := Update(context.Background(), Options{
+		CurrentVersion: "1.0.6",
+		APIURL:         srv.URL + "/releases/latest",
+		GOOS:           "linux",
+		GOARCH:         "amd64",
+		ExecutablePath: exe,
+		Stdout:         &out,
+	})
+	if err != nil {
+		t.Fatalf("Update: %v\n%s", err, out.String())
+	}
+	if !res.Updated || res.From != "1.0.6" || res.To != "v1.0.0" {
+		t.Errorf("result = %+v", res)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "release-binary-v1.0.0" {
+		t.Errorf("binary = %q, want release-binary-v1.0.0", got)
+	}
+	if got, _ := os.ReadFile(exe + ".old"); string(got) != "go-install-binary-v1.0.6" {
+		t.Errorf("backup = %q, want go-install-binary-v1.0.6", got)
+	}
+	log := out.String()
+	for _, want := range []string{
+		"[update] current version: v1.0.6",
+		"[update] latest release: v1.0.0",
+		"[update] installed version v1.0.6 is newer than the latest GitHub release v1.0.0; replacing it with the release build",
+		"[update] checksum verified (sha256)",
+		"[update] updated " + exe + ": v1.0.6 -> v1.0.0",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("output missing %q:\n%s", want, log)
+		}
+	}
+	if f.downloads.Load() == 0 {
+		t.Error("expected release archive to be downloaded")
 	}
 }
 

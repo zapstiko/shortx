@@ -345,7 +345,7 @@ DETECTION AND ENUMERATION
       --suffix SUFFIX         force the suffix appended to wildcard probes ("" is valid)
       --chars CHARS           filename characters to enumerate
                               (default: %s)
-      --ext-chars CHARS       extension characters to enumerate (default: same as --chars)
+      --ext-chars CHARS       extension characters to enumerate (default: built-in set)
   -n, --no-recurse            do not scan discovered directories
       --depth N               maximum directory recursion depth (default %d; 0 = root only)
 

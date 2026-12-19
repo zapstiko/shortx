@@ -122,9 +122,17 @@ func Update(ctx context.Context, opts Options) (Result, error) {
 	res.ReleaseURL = rel.HTMLURL
 	fmt.Fprintf(out, "[update] latest release: %s\n", rel.TagName)
 
-	if compareVersions(rel.TagName, opts.CurrentVersion) <= 0 {
+	switch cmp := compareVersions(rel.TagName, opts.CurrentVersion); {
+	case cmp == 0:
 		fmt.Fprintf(out, "[update] already up to date (%s is the latest release)\n", rel.TagName)
 		return res, nil
+	case cmp < 0:
+		// The running binary is newer than the latest GitHub release, for
+		// example a build fetched from the Go module proxy cache or a local
+		// development build. --update is an explicit request for the latest
+		// release, so replace it with the official release binary.
+		fmt.Fprintf(out, "[update] installed version %s is newer than the latest GitHub release %s; replacing it with the release build\n",
+			versionLabel(opts.CurrentVersion), rel.TagName)
 	}
 
 	asset, err := pickAsset(rel, opts.GOOS, opts.GOARCH)
