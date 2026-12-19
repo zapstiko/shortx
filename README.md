@@ -316,8 +316,8 @@ shortx --version
 | `-b, --cookie STRING` | Raw `Cookie` header value |
 | `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
 | `--auth USER:PASS` | HTTP Basic authentication credentials |
-| `-x, --proxy URL` | Proxy URL (`http`, `https`, `socks5` or `socks5h`); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works. With Burp Suite, its interception CA is fetched and trusted automatically from `http://burp/cert`, so HTTPS targets work without `-k` |
-| `--tor` | Route all requests through Tor's SOCKS5 proxy at `127.0.0.1:9050` (`socks5h`, DNS resolved through Tor). Also applies to `--update` |
+| `-x, --proxy URL` | Proxy URL (`http`, `https` or `socks5`; `socks5h` is accepted as an alias and DNS is resolved through the proxy); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works. With Burp Suite, its interception CA is fetched and trusted automatically from `http://burp/cert`, so HTTPS targets work without `-k` |
+| `--tor` | Route all requests through Tor's SOCKS5 proxy at `127.0.0.1:9050` (`socks5`, DNS resolved through Tor). Also applies to `--update` |
 | `--tor-proxy ADDR` | Tor SOCKS5 proxy address (default `127.0.0.1:9050`; Tor Browser uses `127.0.0.1:9150`). Implies `--tor`; cannot be combined with `--proxy` |
 | `-k, --insecure` | Do not verify TLS certificates |
 | `-t, --timeout SECONDS` | Per-request timeout (default `10`) |
@@ -507,7 +507,7 @@ scan result. Optional fields with empty values are omitted.
 - **IP blocks / anonymity with Tor:** `--tor` sends all traffic (including
   `--update`) through Tor's SOCKS5 proxy at `127.0.0.1:9050`; use
   `--tor-proxy 127.0.0.1:9150` for Tor Browser. DNS is resolved through the
-  proxy (`socks5h`). If the proxy is unreachable the error includes a hint, and
+  proxy (`socks5`). If the proxy is unreachable the error includes a hint, and
   connection-refused errors are not retried.
 - **HTTPS through an intercepting proxy:** when `--proxy` points at Burp
   Suite, ShortX trusts Burp's CA automatically (fetched from `http://burp/cert`

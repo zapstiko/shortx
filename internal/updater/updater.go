@@ -250,7 +250,9 @@ func buildClient(opts Options) (*http.Client, error) {
 			return nil, fmt.Errorf("invalid proxy URL %q", opts.ProxyURL)
 		}
 		switch strings.ToLower(pu.Scheme) {
-		case "http", "https", "socks5", "socks5h":
+		case "http", "https", "socks5":
+		case "socks5h":
+			pu.Scheme = "socks5" // alias; host names are resolved through the proxy
 		default:
 			return nil, fmt.Errorf("invalid proxy URL %q: unsupported scheme %q", opts.ProxyURL, pu.Scheme)
 		}

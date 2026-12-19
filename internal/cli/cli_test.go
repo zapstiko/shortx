@@ -324,11 +324,11 @@ func TestCLIUpdateFlag(t *testing.T) {
 	if code != 0 || errOut != "" || calls != 3 {
 		t.Errorf("--tor update: code=%d stderr=%q calls=%d", code, errOut, calls)
 	}
-	if got.ProxyURL != "socks5h://127.0.0.1:9150" {
-		t.Errorf("--tor ProxyURL = %q, want socks5h://127.0.0.1:9150", got.ProxyURL)
+	if got.ProxyURL != "socks5://127.0.0.1:9150" {
+		t.Errorf("--tor ProxyURL = %q, want socks5://127.0.0.1:9150", got.ProxyURL)
 	}
 	code, _, errOut = runCLI("-U", "--tor")
-	if code != 0 || errOut != "" || calls != 4 || got.ProxyURL != "socks5h://127.0.0.1:9050" {
+	if code != 0 || errOut != "" || calls != 4 || got.ProxyURL != "socks5://127.0.0.1:9050" {
 		t.Errorf("--tor default: code=%d stderr=%q calls=%d proxy=%q", code, errOut, calls, got.ProxyURL)
 	}
 

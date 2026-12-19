@@ -147,7 +147,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if !strings.Contains(addr, "://") {
-			addr = "socks5h://" + strings.TrimPrefix(addr, "//")
+			addr = "socks5://" + strings.TrimPrefix(addr, "//")
 		}
 		cfg.proxy = addr
 	}

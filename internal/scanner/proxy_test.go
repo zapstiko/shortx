@@ -33,7 +33,8 @@ func TestNormalizeProxyURL(t *testing.T) {
 		{"user:pass@127.0.0.1:8080", "http://user:pass@127.0.0.1:8080"},
 		{"https://proxy.example:443", "https://proxy.example:443"},
 		{"socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"},
-		{"SOCKS5H://127.0.0.1:1080", "socks5h://127.0.0.1:1080"},
+		{"SOCKS5H://127.0.0.1:1080", "socks5://127.0.0.1:1080"},
+		{"socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"},
 		{"[::1]:8080", "http://[::1]:8080"},
 		{"", ""},
 	}

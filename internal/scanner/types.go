@@ -353,7 +353,12 @@ func NormalizeProxyURL(raw string) (string, error) {
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
-	case "http", "https", "socks5", "socks5h":
+	case "http", "https", "socks5":
+	case "socks5h":
+		// Go's HTTP transport only recognises "socks5"; it resolves host names
+		// through the proxy anyway, so socks5h is mapped to socks5 for
+		// compatibility with Go versions that reject the socks5h scheme.
+		scheme = "socks5"
 	default:
 		return "", fmt.Errorf("invalid proxy URL %q: unsupported scheme %q (want http, https or socks5)", raw, u.Scheme)
 	}
