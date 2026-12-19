@@ -4,7 +4,6 @@
 
 **IIS 8.3 short filename enumeration tool written in Go**
 
-
 [![CI](https://github.com/zapstiko/shortx/actions/workflows/ci.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/ci.yml)
 [![Release](https://github.com/zapstiko/shortx/actions/workflows/release.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/release.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/zapstiko/shortx.svg)](https://pkg.go.dev/github.com/zapstiko/shortx)
@@ -40,7 +39,7 @@ are statically linked (`CGO_ENABLED=0`).
   limits are reached; handles multiple tilde buckets.
 - **Directory recursion** — classifies findings as files or directories and
   recursively scans discovered directories (configurable depth).
-- **Long-name resolution** — maps short names back to full filenames using
+- **Long-name resolution** — maps short names back to full filenames using a
   built-in wordlist (24,000+ usable candidates covering common IIS / ASP.NET
   files, directories, backups and admin paths), extra custom wordlists, and an
   existence oracle (`_` HTTP method `405` check, or status-code comparison).
@@ -168,7 +167,7 @@ by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
   [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  database_backup.bak
 
-[*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1539 retries=0 errors=0
+[*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1541 retries=0 errors=0
 ```
 
 The scan above ran against the bundled test fixture; `extra.txt` supplies the
@@ -355,7 +354,7 @@ The embedded wordlist (`internal/scanner/wordlist.txt`) has two sections:
   `appsettings.json`, `aspnet_client`, `administrator`, …; 330+ usable
   candidates), placed first so those candidates are tried first;
 - an extended list of common IIS paths and filenames (73k lines → about 24,000
-  usable candidates after normalization and 8.3 filtering).
+  usable candidates in total after normalization and 8.3 filtering).
 
 Candidates that already fit in 8.3 format are skipped automatically because
 Windows never generates tilde aliases for them, and entries are de-duplicated
@@ -402,7 +401,7 @@ finding; the summary reflects the sample scan above):
 {"type":"target","url":"http://target.example/","server":"Microsoft-IIS/10.0","probe_status":404,"reachable":true}
 {"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
 {"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
-{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1539,"retries":0,"errors":0,"duration_ms":25}
+{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1541,"retries":0,"errors":0,"duration_ms":25}
 ```
 
 | Event `type` | Fields |
@@ -483,8 +482,8 @@ The test suite includes end-to-end scans against the emulated IIS server in
 `internal/iismock`: vulnerability detection, character-set discovery,
 enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
-unreachable targets, `status`/`method`/`none` resolution modes,
-JSON/quiet/output-file behavior and CLI error handling.
+unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
+resolution modes, JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe
