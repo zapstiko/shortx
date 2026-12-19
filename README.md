@@ -196,16 +196,12 @@ How to read the results:
 - `-> URL` is the resolved full URL, shown by default; it only appears after the
   candidate was confirmed to exist on the server. Use `--no-full-url` to print
   bare resolved names instead.
-- `[-] Ignoring target ...` means the target is not IIS-related or not
-  vulnerable; it is skipped and counted as `skipped` in the JSON summary.
-- `[i] Target redirects to <url> — scanning it instead` appears when the
-  fingerprint probe was redirected to the same path on another scheme/host
-  (for example `http://` → `https://`); enumeration continues on that URL.
-  `[!] Target redirects to ... — scan that URL instead` is shown for redirects
-  that cannot be followed automatically (for example to `/login`).
-- `[-] No directories or files found in / ...` means the directory tested
-  vulnerable but the enumeration produced no findings — the server may be
-  filtered or unstable; scan requests still ran.
+- `[-] Not vulnerable ...` means the target is not IIS-related or not
+  vulnerable; it is ignored (counted as `skipped` in the JSON summary).
+- `[!] Target redirects to ... — scan that URL instead` is shown for redirects
+  that cannot be followed automatically (for example to `/login`). Same-path
+  redirects such as `http://` → `https://` are followed silently and the
+  upgraded URL is scanned.
 
 ## How it works
 
@@ -465,11 +461,10 @@ scan result. Optional fields with empty values are omitted.
   some servers intermittently diverge on wildcard responses.
 - **HTTP to HTTPS redirects:** same-path redirects (for example `http://` →
   `https://`) are followed automatically on the fingerprint probe and the
-  upgraded URL is scanned (`[i] Target redirects to ... — scanning it
-  instead`). Redirects to other pages (for example `/login`) are reported with
-  `[!] ... scan that URL instead`. Plain redirects are never treated as 8.3
-  matches during detection, which avoids false "Vulnerable" results on
-  HTTP-only front ends.
+  upgraded URL is scanned. Redirects to other pages (for example `/login`) are
+  reported with `[!] ... scan that URL instead`. Plain redirects are never
+  treated as 8.3 matches during detection, which avoids false "Vulnerable"
+  results on HTTP-only front ends.
 - **WAF or rate limiting:** lower concurrency (`-c 5`), keep retries enabled,
   and consider `--patience 1`. Unstable responses are automatically skipped
   during calibration, but an aggressive WAF can still hide results.

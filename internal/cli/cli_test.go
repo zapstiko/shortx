@@ -674,7 +674,7 @@ func TestCLIPatchedTarget(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	for _, want := range []string{"[-] Ignoring target", "targets=1 vulnerable=0 findings=0"} {
+	for _, want := range []string{"[-] Not vulnerable (no 8.3 short names found or 8.3 name creation is disabled)", "targets=1 vulnerable=0 findings=0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -1123,7 +1123,6 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 	}
 	for _, want := range []string{
 		"[*] Target   " + redirector.URL + "/",
-		"[i] Target redirects to " + target.URL + "/ — scanning it instead",
 		"[+] Vulnerable",
 		"method=OPTIONS",
 		"match=200 nomatch=404",
@@ -1133,37 +1132,14 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "Target redirects to") {
+		t.Errorf("silently followed redirect should not add a line (v1.1.0 output format):\n%s", out)
+	}
 	if fl := findingLines(out); len(fl) != 12 {
 		t.Errorf("finding lines = %d, want 12 after following the HTTPS redirect:\n%s", len(fl), out)
 	}
 	if !strings.Contains(out, target.URL+"/web.config") {
 		t.Errorf("expected findings on the upgraded https URL:\n%s", out)
-	}
-}
-
-func TestReporterDirDoneNotice(t *testing.T) {
-	var buf bytes.Buffer
-	r, err := newReporter(outConfig{stdout: &buf, format: "human"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.onDirDone(scanner.DirSummary{Target: "x", URL: "x", Dir: "/", Findings: 0})
-	r.onDirDone(scanner.DirSummary{Target: "x", URL: "x", Dir: "/admin/", Findings: 3, Dirs: 1})
-	_ = r.Close()
-	out := buf.String()
-	if !strings.Contains(out, "[-] No directories or files found in / (server may be filtered or unstable)") {
-		t.Errorf("missing no-findings notice: %q", out)
-	}
-	if strings.Contains(out, "/admin/") {
-		t.Errorf("directory with findings should not get a notice: %q", out)
-	}
-
-	var jbuf bytes.Buffer
-	jr, _ := newReporter(outConfig{stdout: &jbuf, format: "json"})
-	jr.onDirDone(scanner.DirSummary{Dir: "/"})
-	_ = jr.Close()
-	if jbuf.Len() != 0 {
-		t.Errorf("JSON mode should not emit anything for OnDirDone, got %q", jbuf.String())
 	}
 }
 
