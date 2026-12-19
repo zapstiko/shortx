@@ -379,7 +379,7 @@ func flagDefs(c *config) []*flagDef {
 		{long: "output", short: "o", arg: "FILE", usage: "write results to FILE (matching --format, without colors)", set: stringFlag(&c.output)},
 		{long: "no-color", usage: "disable ANSI colors", set: boolFlag(&c.noColor)},
 		{long: "quiet", short: "q", usage: "only print findings", set: boolFlag(&c.quiet)},
-		{long: "verbose", short: "v", usage: "show debug information (-vv adds per-request tracing)", set: countFlag(&c.verbose)},
+		{long: "verbose", short: "v", usage: "show all scanning activity (requests, responses, checks, candidates, resolution)", set: countFlag(&c.verbose)},
 
 		// Update and misc.
 		{long: "update", short: "U", usage: "update the installed shortx binary to the latest release and exit", set: boolFlag(&c.update)},
@@ -438,7 +438,7 @@ OUTPUT
       --no-color              disable ANSI colors
       --no-full-url           print bare resolved names instead of full URLs
   -q, --quiet                 only print findings
-  -v, --verbose               show debug information (-vv adds per-request tracing)
+  -v, --verbose               show all scanning activity (requests, responses, checks, candidates, resolution)
 
 UPDATE
   -U, --update                update the installed shortx binary to the latest release and exit

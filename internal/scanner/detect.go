@@ -141,39 +141,49 @@ func (s *Scanner) probeCombo(ctx context.Context, dirURL, method, suffix string)
 		probeURL := fmt.Sprintf("%s*%d*%s", dirURL, n, suffix)
 		res, err := s.client.do(ctx, method, probeURL)
 		if err != nil {
+			s.logf("debug", "%s: baseline probe %s %s failed: %v", dirURL, method, probeURL, err)
 			return nil, false, err
 		}
 		if isCanonicalRedirect(res, probeURL) {
 			// Plain http->https or trailing-slash redirects say nothing about
 			// 8.3 names; skip this combination.
+			s.logf("debug", "%s: baseline %s suffix=%q %s -> HTTP %d (canonical redirect, skipped)", dirURL, method, suffix, probeURL, res.Status)
 			return nil, false, nil
 		}
 		if i > 0 && res.Status != neg {
+			s.logf("debug", "%s: baseline unstable for %s suffix=%q (%d vs %d, skipped)", dirURL, method, suffix, res.Status, neg)
 			return nil, false, nil // unstable response, skip this combination
 		}
 		neg = res.Status
 	}
+	s.logf("debug", "%s: baseline %s suffix=%q -> HTTP %d", dirURL, method, suffix, neg)
 
 	var tildes []string
 	pos := 0
 	for i := 1; i <= 4; i++ {
+		tilde := fmt.Sprintf("~%d", i)
 		probeURL := fmt.Sprintf("%s*~%d*%s", dirURL, i, suffix)
 		res, err := s.client.do(ctx, method, probeURL)
 		if err != nil {
+			s.logf("debug", "%s: tilde check %s %s %s failed: %v", dirURL, method, tilde, probeURL, err)
 			return nil, false, err
 		}
 		if res.Status == neg || isCanonicalRedirect(res, probeURL) {
+			s.logf("debug", "%s: tilde check %s %s %s -> HTTP %d (baseline %d, no match)", dirURL, method, tilde, probeURL, res.Status, neg)
 			continue
 		}
 		zeroURL := fmt.Sprintf("%s*~0*%s", dirURL, suffix)
 		res0, err := s.client.do(ctx, method, zeroURL)
 		if err != nil {
+			s.logf("debug", "%s: tilde sanity check %s ~0 %s failed: %v", dirURL, method, zeroURL, err)
 			return nil, false, err
 		}
 		if res0.Status == res.Status || isCanonicalRedirect(res0, zeroURL) {
+			s.logf("debug", "%s: tilde check %s %s -> HTTP %d, ~0 sanity -> HTTP %d (rejected)", dirURL, method, tilde, res.Status, res0.Status)
 			continue // every tilde behaves the same: not a real 8.3 signal
 		}
-		tildes = append(tildes, fmt.Sprintf("~%d", i))
+		s.logf("debug", "%s: tilde check %s %s matched: HTTP %d vs baseline %d (~0 sanity -> HTTP %d)", dirURL, method, tilde, res.Status, neg, res0.Status)
+		tildes = append(tildes, tilde)
 		pos = res.Status
 	}
 	if len(tildes) == 0 {

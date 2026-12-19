@@ -404,17 +404,22 @@ func TestCLIHumanScan(t *testing.T) {
 		base + "/administrator/secret.config",
 		base + "/administrator/backupfiles/database_backup.bak",
 		base + "/global.asax",
+		"  [FOUND] [FILE] /WEB~1.CON?  ->  " + base + "/web.config",
+		"  [FOUND] [DIR]  /ADMINI?~1/  ->  " + base + "/administrator/",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q\n--- output ---\n%s", want, out)
 		}
 	}
 
-	if got := strings.Count(out, "  [FILE] "); got != 10 {
-		t.Errorf("FILE finding lines = %d, want 10", got)
+	if got := strings.Count(out, "  [FOUND] [FILE] "); got != 10 {
+		t.Errorf("FOUND FILE finding lines = %d, want 10", got)
 	}
-	if got := strings.Count(out, "  [DIR]  "); got != 2 {
-		t.Errorf("DIR finding lines = %d, want 2", got)
+	if got := strings.Count(out, "  [FOUND] [DIR]  "); got != 2 {
+		t.Errorf("FOUND DIR finding lines = %d, want 2", got)
+	}
+	if strings.Contains(out, "[CANDIDATE]") {
+		t.Errorf("all findings are resolved with the extra wordlist; no candidate lines expected:\n%s", out)
 	}
 	// Human output keeps the clean v1.1.0 format: no extra summary counters.
 	for _, unwanted := range []string{"[SENSITIVE]", "[!] Sensitive", "[!] Interesting", "Sensitive findings", "sensitive=", "alerts=", "skipped="} {
@@ -429,7 +434,7 @@ func TestCLIFullURLDefault(t *testing.T) {
 	wl := writeExtraWordlist(t)
 
 	// Full URLs are shown by default, without -F/--full-url. Quiet mode prints
-	// only findings.
+	// only confirmed findings.
 	code, out, errOut := runCLI(base, "-w", wl, "-q", "--no-color")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
@@ -441,6 +446,9 @@ func TestCLIFullURLDefault(t *testing.T) {
 	for _, ln := range fl {
 		if !strings.Contains(ln, "  ->  "+base+"/") {
 			t.Errorf("default finding line should show the resolved full URL: %q", ln)
+		}
+		if !strings.HasPrefix(ln, "  [FOUND] ") {
+			t.Errorf("resolved finding line missing [FOUND] indicator: %q", ln)
 		}
 	}
 	for _, want := range []string{
@@ -482,10 +490,124 @@ func TestCLIFullURLDefault(t *testing.T) {
 		if strings.Contains(ln, "http://") {
 			t.Errorf("--no-full-url finding line should not contain a URL: %q", ln)
 		}
+		if !strings.HasPrefix(ln, "  [FOUND] ") {
+			t.Errorf("--no-full-url resolved line missing [FOUND] indicator: %q", ln)
+		}
 	}
 	for _, want := range []string{"->  web.config", "->  administrator/", "->  database_backup.bak"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("--no-full-url output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCLIResolvedOnlyByDefault(t *testing.T) {
+	_, base := startMock(t, false)
+
+	// With the built-in wordlist 11 of the 12 mock findings resolve; README~1
+	// stays unresolved. Default human output shows only confirmed [FOUND] lines.
+	code, out, errOut := runCLI(base, "--no-color")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
+	}
+	fl := findingLines(out)
+	if len(fl) != 11 {
+		t.Fatalf("default finding lines = %d, want 11 resolved only:\n%s", len(fl), out)
+	}
+	for _, ln := range fl {
+		if !strings.HasPrefix(ln, "  [FOUND] ") {
+			t.Errorf("default finding line missing [FOUND]: %q", ln)
+		}
+	}
+	for _, unwanted := range []string{"[CANDIDATE]", "README?~1", "[trace]", "[debug]"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("default output should not contain %q:\n%s", unwanted, out)
+		}
+	}
+	if !strings.Contains(out, "findings=12 (files=10 dirs=2 resolved=11)") {
+		t.Errorf("summary should still report all findings/resolved counts:\n%s", out)
+	}
+	for _, want := range []string{
+		"->  " + base + "/web.config",
+		"->  " + base + "/administrator/backupfiles/database_backup.bak",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("default output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Quiet default mode prints only confirmed [FOUND] lines.
+	code, out, _ = runCLI(base, "--no-color", "-q")
+	if code != 0 {
+		t.Fatalf("quiet exit code = %d", code)
+	}
+	ql := nonEmptyLines(out)
+	if len(ql) != 11 {
+		t.Fatalf("quiet default lines = %d, want 11 confirmed findings:\n%s", len(ql), out)
+	}
+	for _, ln := range ql {
+		if !strings.HasPrefix(ln, "  [FOUND] ") {
+			t.Errorf("quiet default line = %q, want [FOUND]", ln)
+		}
+	}
+
+	// JSON output still reports every finding, including unresolved ones.
+	code, out, _ = runCLI(base, "--json")
+	if code != 0 {
+		t.Fatalf("json exit code = %d", code)
+	}
+	if got := strings.Count(out, `"type":"finding"`); got != 12 {
+		t.Errorf("JSON finding events = %d, want 12 (unresolved included)", got)
+	}
+}
+
+func TestCLIVerboseActivity(t *testing.T) {
+	_, base := startMock(t, false)
+
+	code, out, errOut := runCLI(base, "--no-color", "-v")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
+	}
+	// Confirmed findings carry [FOUND]; the unresolved README~1 candidate now
+	// appears as [CANDIDATE].
+	if got := strings.Count(out, "  [FOUND] "); got != 11 {
+		t.Errorf("[FOUND] lines = %d, want 11", got)
+	}
+	if got := strings.Count(out, "  [CANDIDATE] "); got != 1 {
+		t.Errorf("[CANDIDATE] lines = %d, want 1", got)
+	}
+	if !strings.Contains(out, "  [CANDIDATE] [FILE] /README?~1") {
+		t.Errorf("verbose output missing unresolved candidate line:\n%s", out)
+	}
+	for _, want := range []string{
+		"[trace] > GET " + base + "/.aspx",
+		"[trace] < 404 GET " + base + "/.aspx",
+		"[trace] > OPTIONS " + base + "/*~1*/",
+		"[trace] < 200 OPTIONS " + base + "/*~1*/",
+		"baseline OPTIONS suffix=\"/\" -> HTTP 404",
+		"tilde check OPTIONS ~1 matched: HTTP 200 vs baseline 404",
+		"tilde check OPTIONS ~2",
+		"discovered short name candidate WEB~1.CON (file)",
+		"resolving README against ",
+		"long-name candidate ",
+		"exists=",
+		"unresolved candidate README~1 (no long-name match)",
+		"confirmed WEB~1.CON -> web.config",
+		"file chars:",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verbose output missing %q", want)
+		}
+	}
+
+	// -vv remains accepted and shows the same complete activity stream.
+	code, out2, errOut := runCLI(base, "--no-color", "-vv")
+	if code != 0 {
+		t.Fatalf("-vv exit code = %d, stderr=%q", code, errOut)
+	}
+	for _, want := range []string{"[trace] > GET " + base + "/.aspx", "  [CANDIDATE] [FILE] /README?~1", "  [FOUND] "} {
+		if !strings.Contains(out2, want) {
+			t.Errorf("-vv output missing %q", want)
 		}
 	}
 }
@@ -1089,10 +1211,11 @@ func TestCLITorFlags(t *testing.T) {
 		t.Errorf("--tor summary = %+v", sum.Summary)
 	}
 
-	// --tor-proxy alone implies --tor.
+	// --tor-proxy alone implies --tor. Quiet default output lists only the 11
+	// resolved [FOUND] findings.
 	code, out, errOut = runCLI(base, "--tor-proxy", socksAddr, "-q", "--no-color")
-	if code != 0 || len(findingLines(out)) != 12 {
-		t.Errorf("--tor-proxy alone: code=%d stderr=%q finding lines=%d", code, errOut, len(findingLines(out)))
+	if code != 0 || len(findingLines(out)) != 11 {
+		t.Errorf("--tor-proxy alone: code=%d stderr=%q finding lines=%d, want 11", code, errOut, len(findingLines(out)))
 	}
 
 	// --proxy and --tor cannot be combined.
@@ -1135,8 +1258,11 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 	if strings.Contains(out, "Target redirects to") {
 		t.Errorf("silently followed redirect should not add a line (v1.1.0 output format):\n%s", out)
 	}
-	if fl := findingLines(out); len(fl) != 12 {
-		t.Errorf("finding lines = %d, want 12 after following the HTTPS redirect:\n%s", len(fl), out)
+	if fl := findingLines(out); len(fl) != 11 {
+		t.Errorf("finding lines = %d, want 11 resolved [FOUND] lines after following the HTTPS redirect:\n%s", len(fl), out)
+	}
+	if strings.Contains(out, "[CANDIDATE]") {
+		t.Errorf("default output should not show unresolved candidates:\n%s", out)
 	}
 	if !strings.Contains(out, target.URL+"/web.config") {
 		t.Errorf("expected findings on the upgraded https URL:\n%s", out)
@@ -1146,7 +1272,7 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 func findingLines(out string) []string {
 	var res []string
 	for _, ln := range nonEmptyLines(out) {
-		if strings.HasPrefix(ln, "  [FILE] ") || strings.HasPrefix(ln, "  [DIR]  ") {
+		if strings.HasPrefix(ln, "  [FOUND] ") || strings.HasPrefix(ln, "  [CANDIDATE] ") {
 			res = append(res, ln)
 		}
 	}

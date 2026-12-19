@@ -55,6 +55,11 @@ are statically linked (`CGO_ENABLED=0`).
   with DNS resolved through the proxy, which helps avoid IP blocks.
 - **Multiple targets** — pass URLs as arguments, with `-u/--url` or
   `-a/--add-url`, or load them from files with `-l/--list` or `@targets.txt`.
+- **Confirmed findings by default** — terminal output shows only confirmed
+  findings whose full filename/URL was resolved, each marked `[FOUND]`.
+  Unresolved or partially identified short-name candidates appear only in
+  verbose mode (`-v`), which also logs every HTTP request/response, tilde
+  check, discovered candidate and long-name resolution attempt.
 - **Flexible output** — colored human-readable output, NDJSON event stream
   (`--format json`) and optional output file (`-o`).
 - **Practical for real engagements** — custom headers, cookies, Basic auth,
@@ -162,20 +167,20 @@ by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 [*] Target   http://target.example/
     Server   BaseHTTP Python/3.15.3, Microsoft-IIS/10.0
 [+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
-  [FILE] /README?~1  ->  http://target.example/readmefile
-  [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
-  [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
-  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
-  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
-  [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
-  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
-  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
-  [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
+  [FOUND] [FILE] /README?~1  ->  http://target.example/readmefile
+  [FOUND] [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
+  [FOUND] [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
+  [FOUND] [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
+  [FOUND] [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
+  [FOUND] [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
+  [FOUND] [FILE] /WEB~1.CON?  ->  http://target.example/web.config
+  [FOUND] [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
+  [FOUND] [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
 [*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
-  [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
-  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
+  [FOUND] [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
+  [FOUND] [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
-  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
+  [FOUND] [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
 
 [*] Finished in 0.12s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1541 retries=0 errors=0
 ```
@@ -188,7 +193,9 @@ concurrent.
 
 How to read the results:
 
-- `FILE` / `DIR` is a best-effort classification (IIS redirects directory
+- `[FOUND]` marks a confirmed finding whose full filename (and full URL) was
+  successfully resolved. Only confirmed `[FOUND]` findings are shown in default
+  mode. `FILE` / `DIR` is a best-effort classification (IIS redirects directory
   requests without a trailing slash, files are requested directly).
 - A `?` in the displayed name marks uncertainty because the 8.3 limit was
   reached: in `DEFAUL?~1.ASP?` the real filename starts with `DEFAUL` and the
@@ -196,6 +203,13 @@ How to read the results:
 - `-> URL` is the resolved full URL, shown by default; it only appears after the
   candidate was confirmed to exist on the server. Use `--no-full-url` to print
   bare resolved names instead.
+- `[CANDIDATE]` marks an unresolved or partially identified short name that
+  could not be resolved to a full filename. Candidate lines appear only in
+  verbose mode (`-v`).
+- `-v` / `--verbose` prints all scanning activity: every HTTP request and
+  response code (`[trace]`), detection baselines and tilde checks, discovered
+  short-name candidates, and long-name resolution attempts (`[debug]`). JSON
+  output remains unfiltered and includes all findings; `-v` adds `log` events.
 - `[-] Not vulnerable ...` means the target is not IIS-related or not
   vulnerable; it is ignored (counted as `skipped` in the JSON summary).
 - `[!] Target redirects to ... — scan that URL instead` is shown for redirects
@@ -345,8 +359,8 @@ characters following a percent sign can produce false positives; add it with
 | `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `--no-full-url` | Print bare resolved names instead of full URLs (full URLs are the default) |
-| `-q, --quiet` | Only print findings |
-| `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
+| `-q, --quiet` | Only print confirmed `[FOUND]` findings |
+| `-v, --verbose` | Show all scanning activity: HTTP requests and response codes, tilde checks, discovered short-name candidates and long-name resolution attempts (`-vv` is accepted as the same full activity level) |
 
 ### Update and miscellaneous flags
 
@@ -452,7 +466,9 @@ finding; the summary reflects the sample scan above):
 
 `probe_status` is the HTTP status of the initial fingerprint request (the
 target URL with `.aspx` appended, e.g. `http://target.example/.aspx`), not a
-scan result. Optional fields with empty values are omitted.
+scan result. Optional fields with empty values are omitted. JSON output is not
+filtered by default mode: every finding (including unresolved candidates) is
+emitted, and `-v` adds `log` events.
 
 ## Tips and troubleshooting
 
@@ -538,10 +554,10 @@ enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
-skipped non-vulnerable targets, clean human output, Tor/SOCKS5 routing,
-HTTP→HTTPS redirect following and canonical-redirect rejection,
-character-set fallback, directory summaries, JSON/quiet/output-file behavior
-and CLI error handling.
+skipped non-vulnerable targets, resolved-only default output with `[FOUND]`,
+verbose activity logging (`-v`), Tor/SOCKS5 routing, HTTP→HTTPS redirect
+following and canonical-redirect rejection, character-set fallback, directory
+summaries, JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe

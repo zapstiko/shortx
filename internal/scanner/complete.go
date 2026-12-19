@@ -20,6 +20,7 @@ const invalidMethod = "_"
 func (s *Scanner) resolveName(ctx context.Context, d *dirScan, file, ext string) (string, bool) {
 	cands := s.index.candidatesWithExtensions(file, ext)
 	if len(cands) == 0 {
+		s.logf("debug", "%s: no long-name candidates for %s%s", d.dirURL, file, ext)
 		return "", false
 	}
 
@@ -28,8 +29,10 @@ func (s *Scanner) resolveName(ctx context.Context, d *dirScan, file, ext string)
 		return "", false
 	}
 	if mode != AutocompleteMethod && mode != AutocompleteStatus {
+		s.logf("debug", "%s: long-name resolution skipped for %s%s (oracle=%s)", d.dirURL, file, ext, mode)
 		return "", false
 	}
+	s.logf("debug", "%s: resolving %s%s against %d candidate(s) (oracle=%s)", d.dirURL, file, ext, len(cands), mode)
 
 	try := func(oracle string) (string, bool) {
 		for _, c := range cands {
@@ -57,10 +60,12 @@ func (s *Scanner) resolveName(ctx context.Context, d *dirScan, file, ext string)
 		if mode == AutocompleteStatus {
 			other = AutocompleteMethod
 		}
+		s.logf("debug", "%s: no match with oracle %s for %s%s; trying oracle %s", d.dirURL, mode, file, ext, other)
 		if name, ok := try(other); ok {
 			return name, true
 		}
 	}
+	s.logf("debug", "%s: no long-name match for %s%s after %d candidate(s)", d.dirURL, file, ext, len(cands))
 	return "", false
 }
 
@@ -74,6 +79,7 @@ func (s *Scanner) candidateExists(ctx context.Context, d *dirScan, c wordCandida
 	exists, tested := d.tested[key]
 	d.mu.Unlock()
 	if tested {
+		s.logf("trace", "%s: long-name candidate %q exists=%v (oracle=%s, cached)", d.dirURL, c.Name, exists, oracle)
 		return exists
 	}
 
@@ -130,6 +136,7 @@ func (d *dirScan) negativeStatuses(ctx context.Context, ext string) map[int]bool
 		return existing // another goroutine sampled this extension first
 	}
 	d.negByExt[ext] = negs
+	d.s.logf("debug", "%s: sampled negative statuses for extension %q: %v", d.dirURL, ext, negs)
 	return negs
 }
 

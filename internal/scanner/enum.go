@@ -225,6 +225,7 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 	}
 
 	pattern, partial := makePattern(file, tilde, ext)
+	d.s.logf("debug", "%s: discovered short name candidate %s (%s)", d.dirURL, name, kind)
 	f := Finding{
 		Target:   d.target,
 		URL:      d.dirURL + escapeName(name) + trailing,
@@ -244,7 +245,12 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 			f.Resolved = true
 			f.FullName = full
 			f.FullURL = d.dirURL + escapeName(full) + trailing
+			d.s.logf("debug", "%s: confirmed %s -> %s (%s)", d.dirURL, name, f.FullName, f.FullURL)
+		} else {
+			d.s.logf("debug", "%s: unresolved candidate %s (no long-name match)", d.dirURL, name)
 		}
+	} else {
+		d.s.logf("debug", "%s: unresolved candidate %s (wordlist disabled)", d.dirURL, name)
 	}
 
 	if kind == KindDir && !d.s.opts.NoRecurse && d.depth < d.s.opts.MaxDepth {

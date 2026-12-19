@@ -407,6 +407,14 @@ func (r *reporter) onFinding(f scanner.Finding) {
 		return
 	}
 
+	// Only confirmed findings (resolved to a full filename/URL) are shown by
+	// default. Unresolved or partially identified short-name candidates are
+	// shown only in verbose mode.
+	resolved := f.Resolved && (f.FullName != "" || f.FullURL != "")
+	if !resolved && r.cfg.verbose < 1 {
+		return
+	}
+
 	tagPlain := "[FILE]"
 	tagCol := r.st.paint(ansiBCyan+";1", tagPlain)
 	if f.Kind == scanner.KindDir {
@@ -427,13 +435,19 @@ func (r *reporter) onFinding(f scanner.Finding) {
 	var b dual
 	b.st = r.st
 	b.add("  ")
+	if resolved {
+		b.paint(ansiBGreen+";1", "[FOUND]")
+	} else {
+		b.paint(ansiYell+";1", "[CANDIDATE]")
+	}
+	b.add(" ")
 	b.col.WriteString(tagCol)
 	b.plain.WriteString(tagPlain)
 	b.add(" ")
 	b.col.WriteString(pathCol)
 	b.plain.WriteString(pathPlain)
 
-	if f.Resolved {
+	if resolved {
 		disp := f.FullName
 		if f.Kind == scanner.KindDir {
 			disp += "/"
@@ -447,20 +461,15 @@ func (r *reporter) onFinding(f scanner.Finding) {
 		b.paint(ansiBGreen+";1", disp)
 	}
 	col, plain := b.line()
-	r.line(true, col, plain)
+	// Confirmed findings stay visible even in quiet mode; candidate lines obey
+	// quiet mode like other verbose output.
+	r.line(resolved, col, plain)
 }
 
 func (r *reporter) onLog(l scanner.LogEntry) {
-	show := false
-	switch l.Level {
-	case "trace":
-		show = r.cfg.verbose >= 2
-	case "debug":
-		show = r.cfg.verbose >= 1
-	default:
-		show = r.cfg.verbose >= 1
-	}
-	if !show {
+	// Verbose mode (-v) shows all scanning activity, including HTTP requests
+	// and responses (trace), detection checks and resolution attempts (debug).
+	if r.cfg.verbose < 1 {
 		return
 	}
 	if r.json {
