@@ -48,6 +48,9 @@ It is a single static binary with **zero third-party dependencies**.
 - **Practical for real engagements** — custom headers, cookies, Basic auth,
   proxy support, TLS verification skip, retries, concurrency limit, graceful
   interruption and multiple `--patience` levels.
+- **Built-in self-update** — `shortx --update` fetches the latest GitHub
+  release, verifies its SHA-256 checksum and replaces the installed binary in
+  place (keeping the previous one as `shortx.old`).
 - **Tested end-to-end** — unit tests plus an emulated IIS server exercising
   detection, enumeration, recursion and resolution.
 
@@ -77,6 +80,29 @@ go build -o shortx .
 # or: make build
 ```
 
+### Updating
+
+```bash
+shortx --update    # or: shortx -U
+```
+
+`--update` replaces the binary that is currently running, wherever it is
+installed (`~/go/bin/shortx`, `/usr/local/bin/shortx`, `~/go/bin/shortx.exe`, …):
+
+1. queries the latest release on GitHub,
+2. downloads `shortx_<version>_<os>_<arch>.tar.gz` for the current platform
+   together with `checksums.txt`,
+3. verifies the archive's SHA-256 checksum (the update is refused on mismatch
+   or when no checksum entry exists),
+4. swaps the binary into place and keeps the previous version next to it as
+   `shortx.old` for manual rollback.
+
+If ShortX is installed in a write-protected directory, re-run with elevated
+privileges (e.g. `sudo shortx --update`). Set `GITHUB_TOKEN` (or `GH_TOKEN`) to
+avoid the unauthenticated GitHub API rate limit, and pass `--proxy URL` when
+GitHub is only reachable through a proxy. If the installed version is already
+the latest, the command exits successfully without changing anything.
+
 ## Quick start
 
 ```bash
@@ -97,6 +123,9 @@ shortx @targets.txt --json -o results.ndjson
 
 # Add your own candidate filenames and print resolved full URLs
 shortx https://target.example/ -w custom-names.txt -F
+
+# Update ShortX itself to the latest GitHub release
+shortx --update
 ```
 
 ## Sample output
@@ -108,7 +137,7 @@ $ shortx -w extra.txt http://target.example/
   ███████  ███████  ██    ██  ██████      ██       ███
        ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
   ███████  ██   ██   ██████   ██   ██     ██     ██   ██
-  ShortX v1.0.2 · IIS 8.3 short filename enumeration · for authorized testing only
+  ShortX v1.0.3 · IIS 8.3 short filename enumeration · for authorized testing only
 
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0
@@ -211,6 +240,8 @@ shortx --version
   per line (blank lines and `#` comments are ignored).
 - Use `-d` / `--detect-only` to stop after vulnerability detection without
   enumerating short names.
+- Use `-U` / `--update` to self-update the installed binary from GitHub
+  releases (see [Updating](#updating)).
 - `shortx help` and `shortx version` are accepted as convenience aliases for
   `--help` and `--version`.
 
@@ -267,6 +298,7 @@ characters following a percent sign can produce false positives; add it with
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `-q, --quiet` | Only print findings |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
+| `-U, --update` | Update the installed binary to the latest GitHub release and exit |
 | `-V, --version` | Print version and exit |
 | `-h, --help` | Show help and exit |
 
@@ -394,6 +426,7 @@ main.go                     entry point
 internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
 internal/scanner/wordlist.txt  embedded candidate long names
+internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
 ```
@@ -403,6 +436,10 @@ The test suite includes end-to-end scans against the emulated IIS server in
 enumeration (including `?` uncertainty markers), directory recursion, patched
 servers, forbidden/forced methods and suffixes, `status`/`method`/`none`
 resolution modes, JSON/quiet/output-file behavior and CLI error handling.
+The updater has its own tests with a fake GitHub release server covering
+checksum verification, platform asset selection, Windows `.exe` archives,
+symlinked installs, unwritable directories, rate-limit errors and rollback-safe
+binary replacement.
 
 ## Credits and references
 

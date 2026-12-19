@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/zapstiko/shortx/internal/iismock"
 	"github.com/zapstiko/shortx/internal/scanner"
+	"github.com/zapstiko/shortx/internal/updater"
 	"github.com/zapstiko/shortx/internal/version"
 )
 
@@ -44,7 +48,7 @@ func TestParseArgs(t *testing.T) {
 	c := defaultConfig()
 	pos, err := parseArgs([]string{
 		"-kn", "-c7", "--timeout=30", "-H", "A: 1", "--header=B: 2",
-		"-w", "a.txt", "-w=b.txt", "--suffix=", "--json", "-vv", "-d",
+		"-w", "a.txt", "-w=b.txt", "--suffix=", "--json", "-vv", "-d", "-U",
 		"--", "-not-a-flag", "http://example.com/",
 	}, flagDefs(&c))
 	if err != nil {
@@ -53,7 +57,7 @@ func TestParseArgs(t *testing.T) {
 	if len(pos) != 2 || pos[0] != "-not-a-flag" || pos[1] != "http://example.com/" {
 		t.Errorf("positional = %v", pos)
 	}
-	if !c.insecure || !c.noRecurse || !c.detectOnly {
+	if !c.insecure || !c.noRecurse || !c.detectOnly || !c.update {
 		t.Errorf("grouped bool flags not applied: %+v", c)
 	}
 	if c.concurrency != 7 || c.timeout != 30 {
@@ -146,6 +150,74 @@ func TestCLIRemovedSubcommands(t *testing.T) {
 		if out != "" {
 			t.Errorf("%s: unexpected stdout %q", sub, out)
 		}
+	}
+	code, out, errOut := runCLI("update")
+	if code != 2 || !strings.Contains(errOut, "shortx --update") || out != "" {
+		t.Errorf("update word: code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func TestCLIUpdateFlag(t *testing.T) {
+	orig := updateFunc
+	t.Cleanup(func() { updateFunc = orig })
+
+	var calls int
+	var got updater.Options
+	updateFunc = func(ctx context.Context, opts updater.Options) (updater.Result, error) {
+		calls++
+		got = opts
+		fmt.Fprintln(opts.Stdout, "[update] stub: updated to v9.9.9")
+		return updater.Result{Updated: true, From: version.Version, To: "v9.9.9"}, nil
+	}
+
+	// -U works without any target URL and passes the version and proxy through.
+	code, out, errOut := runCLI("-U", "--proxy", "http://127.0.0.1:8080")
+	if code != 0 {
+		t.Fatalf("-U: exit code = %d, stderr=%q", code, errOut)
+	}
+	if calls != 1 {
+		t.Errorf("update calls = %d, want 1", calls)
+	}
+	if got.CurrentVersion != version.Version {
+		t.Errorf("CurrentVersion = %q, want %q", got.CurrentVersion, version.Version)
+	}
+	if got.ProxyURL != "http://127.0.0.1:8080" {
+		t.Errorf("ProxyURL = %q, want http://127.0.0.1:8080", got.ProxyURL)
+	}
+	if got.Stdout == nil {
+		t.Error("Stdout was not wired to the updater")
+	}
+	if !strings.Contains(out, "[update] stub: updated") {
+		t.Errorf("stdout = %q, want updater output", out)
+	}
+	if strings.Contains(out, "USAGE") {
+		t.Errorf("update mode should not print scan help: %s", out)
+	}
+
+	// --update is equivalent.
+	code, _, errOut = runCLI("--update")
+	if code != 0 || errOut != "" || calls != 2 {
+		t.Errorf("--update: code=%d stderr=%q calls=%d", code, errOut, calls)
+	}
+
+	// Updater errors become exit code 1 with a helpful hint.
+	updateFunc = func(ctx context.Context, opts updater.Options) (updater.Result, error) {
+		return updater.Result{}, errors.New("network down")
+	}
+	code, _, errOut = runCLI("--update")
+	if code != 1 {
+		t.Errorf("failed update: exit code = %d, want 1", code)
+	}
+	for _, want := range []string{"update failed: network down", "sudo"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("failed update stderr = %q, want substring %q", errOut, want)
+		}
+	}
+
+	// Help advertises the option.
+	code, out, _ = runCLI("--help")
+	if code != 0 || !strings.Contains(out, "--update") || !strings.Contains(out, "-U") {
+		t.Errorf("help does not document --update")
 	}
 }
 

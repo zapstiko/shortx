@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zapstiko/shortx/internal/scanner"
+	"github.com/zapstiko/shortx/internal/updater"
 	"github.com/zapstiko/shortx/internal/version"
 )
 
@@ -46,6 +47,7 @@ type config struct {
 	noColor      bool
 	quiet        bool
 	verbose      int
+	update       bool
 	help         bool
 	version      bool
 }
@@ -82,8 +84,31 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "scan", "detect", "check":
 		fmt.Fprintf(stderr, "error: the %q subcommand has been removed; run `shortx [flags] <url>` directly (see `shortx --help`)\n", args[0])
 		return 2
+	case "update":
+		fmt.Fprintln(stderr, "error: use the update flag instead: shortx --update")
+		return 2
 	}
 	return run(args, stdout, stderr)
+}
+
+// updateFunc is a variable so tests can stub out the network-facing updater.
+var updateFunc = updater.Update
+
+// runUpdate replaces the installed ShortX binary with the latest release.
+func runUpdate(cfg config, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if _, err := updateFunc(ctx, updater.Options{
+		CurrentVersion: version.Version,
+		ProxyURL:       cfg.proxy,
+		Stdout:         stdout,
+	}); err != nil {
+		fmt.Fprintf(stderr, "error: update failed: %v\n", err)
+		fmt.Fprintln(stderr, "hint: if ShortX is installed in a system directory (e.g. /usr/local/bin), re-run with sudo")
+		return 1
+	}
+	return 0
 }
 
 func usageError(stderr io.Writer, format string, args ...any) int {
@@ -104,6 +129,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if cfg.version {
 		fmt.Fprintln(stdout, version.String())
 		return 0
+	}
+	if cfg.update {
+		return runUpdate(cfg, stdout, stderr)
 	}
 
 	if cfg.jsonOut {
@@ -281,7 +309,8 @@ func flagDefs(c *config) []*flagDef {
 		{long: "quiet", short: "q", usage: "only print findings", set: boolFlag(&c.quiet)},
 		{long: "verbose", short: "v", usage: "show debug information (-vv adds per-request tracing)", set: countFlag(&c.verbose)},
 
-		// Misc.
+		// Update and misc.
+		{long: "update", short: "U", usage: "update the installed shortx binary to the latest release and exit", set: boolFlag(&c.update)},
 		{long: "version", short: "V", usage: "print version and exit", set: boolFlag(&c.version)},
 		{long: "help", short: "h", usage: "show this help and exit", set: boolFlag(&c.help)},
 	}
@@ -333,6 +362,9 @@ OUTPUT
   -q, --quiet                 only print findings
   -v, --verbose               show debug information (-vv adds per-request tracing)
 
+UPDATE
+  -U, --update                update the installed shortx binary to the latest release and exit
+
 MISC
   -V, --version               print version and exit
   -h, --help                  show this help and exit
@@ -342,6 +374,7 @@ EXAMPLES
   shortx -H "Cookie: session=abc" -k https://example.com/app/
   shortx @targets.txt --json -o results.ndjson
   shortx -d https://example.com/
+  shortx --update
 
 Exit status is 0 when the scan completed, 1 on runtime failure (for example no
 reachable targets) and 2 on usage errors.
