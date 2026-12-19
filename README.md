@@ -1,0 +1,417 @@
+<div align="center">
+
+# ShortX
+
+**IIS 8.3 short filename enumeration tool written in Go**
+
+[![CI](https://github.com/zapstiko/shortx/actions/workflows/ci.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/ci.yml)
+[![Release](https://github.com/zapstiko/shortx/actions/workflows/release.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/release.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/zapstiko/shortx.svg)](https://pkg.go.dev/github.com/zapstiko/shortx)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+</div>
+
+ShortX detects Microsoft IIS web servers that expose Windows 8.3 short
+filenames through the tilde (`~`) character, enumerates those short names
+recursively (for example `WEB~1.CON`, `DEFAUL~1.ASP` or `ADMINI~1`), and tries
+to resolve them back to their full filenames (`web.config`, `default.aspx`,
+`administrator`) using a wordlist and live existence checks.
+
+It is a single static binary with **zero third-party dependencies**.
+
+> **Legal notice:** ShortX is provided for authorized security testing,
+> penetration tests, CTFs and educational use only. Only run it against
+> systems you own or have explicit written permission to test. Unauthorized
+> scanning may violate computer misuse laws.
+
+## Features
+
+- **Automatic vulnerability detection** — finds a working HTTP method and path
+  suffix for wildcard probes, verifies that a real 8.3 name is behind a tilde
+  (guarding against patched servers), and identifies which tilde numbers
+  (`~1`–`~4`) are in use.
+- **Adaptive character sets** — discovers which filename and extension
+  characters actually exist before brute-forcing, which keeps the request count
+  low.
+- **Full enumeration** — recovers filename parts (up to 6 characters) and
+  extension parts (up to 3 characters) with `?` uncertainty markers when the
+  limits are reached; handles multiple tilde buckets.
+- **Directory recursion** — classifies findings as files or directories and
+  recursively scans discovered directories (configurable depth).
+- **Long-name resolution** — maps short names back to full filenames using a
+  built-in wordlist (330+ usable entries), extra custom wordlists, and an
+  existence oracle (`_` HTTP method `405` check, or status-code comparison).
+- **Multiple targets** — pass URLs as arguments, with `--url`, or via
+  `@targets.txt` files.
+- **Flexible output** — colored human-readable output, NDJSON event stream
+  (`--format json`) and optional output file (`-o`).
+- **Practical for real engagements** — custom headers, cookies, Basic auth,
+  proxy support, TLS verification skip, retries, concurrency limit, graceful
+  interruption and multiple `--patience` levels.
+- **Tested end-to-end** — unit tests plus an emulated IIS server exercising
+  detection, enumeration, recursion and resolution.
+
+## Installation
+
+### Pre-built binaries
+
+Download the latest archive for your OS/architecture from the
+[Releases](https://github.com/zapstiko/shortx/releases) page.
+
+### With Go
+
+```bash
+go install github.com/zapstiko/shortx@latest
+```
+
+### From source
+
+```bash
+git clone https://github.com/zapstiko/shortx.git
+cd shortx
+go build -o shortx .
+# or: make build
+```
+
+## Quick start
+
+```bash
+# Full scan (detect, enumerate, resolve full names, recurse into directories)
+shortx scan http://target.example/
+
+# Shorthand: "shortx <url>" is the same as "shortx scan <url>"
+shortx https://target.example/app/
+
+# Only check whether a target is vulnerable
+shortx detect https://target.example/
+
+# Authenticated scan with custom headers, cookie and TLS verification disabled
+shortx scan https://target.example/ -k -H "Host: target.example" -b "SESSION=abc123"
+
+# Scan a list of targets and save JSON events
+shortx scan @targets.txt --json -o results.ndjson
+
+# Add your own candidate filenames and print resolved full URLs
+shortx scan https://target.example/ -w custom-names.txt -F
+```
+
+## Sample output
+
+```text
+$ shortx scan -w extra.txt http://target.example/
+  ███████  ██   ██   ██████   ██████   ████████  ██   ██
+  ██       ██   ██  ██    ██  ██   ██     ██      ██ ██
+  ███████  ███████  ██    ██  ██████      ██       ███
+       ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
+  ███████  ██   ██   ██████   ██   ██     ██     ██   ██
+  ShortX v1.0.0 · IIS 8.3 short filename enumeration · for authorized testing only
+
+[*] Target   http://target.example/
+    Server   Microsoft-IIS/10.0
+[+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
+  [DIR]  /ADMINI?~1/  ->  administrator/
+  [FILE] /README?~1  ->  readmefile
+  [FILE] /WEB~1.CON?  ->  web.config
+  [FILE] /TEST~1.SOA?  ->  test.soap
+  [FILE] /MOBILE?~1.ASP?  ->  mobile.aspx
+  [FILE] /REDIRE?~1.ASP?  ->  redirect.aspx
+  [FILE] /IISSTA?~1.HTM?  ->  iisstart.html
+  [FILE] /DEFAUL?~1.ASP?  ->  default.aspx
+  [FILE] /GLOBAL?~1.ASA?  ->  global.asax
+[*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
+  [DIR]  /administrator/BACKUP?~1/  ->  backupfiles/
+  [FILE] /administrator/SECRET?~1.CON?  ->  secret.config
+[*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
+  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  database_backup.bak
+
+[*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1539 retries=0 errors=0
+```
+
+How to read the results:
+
+- `FILE` / `DIR` is a best-effort classification (IIS redirects directory
+  requests without a trailing slash, files are requested directly).
+- A `?` in the displayed name marks uncertainty because the 8.3 limit was
+  reached: in `DEFAUL?~1.ASP?` the real filename starts with `DEFAUL` and the
+  real extension starts with `ASP` (for example `default.aspx`).
+- `-> name` is the resolved full name; it is only shown after the candidate was
+  confirmed to exist on the server.
+
+## How it works
+
+Windows keeps an 8.3 alias for files and directories whose names do not fit the
+old `8.3` limits (for example `web.config` becomes `WEB~1.CON` and
+`default.aspx` becomes `DEFAUL~1.ASP`). IIS historically allowed wildcards in
+URLs containing a tilde to be resolved against these aliases, which leaks
+information about their existence.
+
+ShortX follows a three-stage process:
+
+1. **Detection / calibration.** For each directory, combinations of HTTP
+   methods (`OPTIONS`, `HEAD`, `TRACE`, `DEBUG`, `GET`, `POST`, …) and path
+   suffixes (`/`, empty, `/.aspx`, `?aspxerrorpath=/`, …) are probed with
+   wildcard paths:
+   - `/*7*/`, `/*9*/`, … establish a baseline status for a non-matching
+     wildcard (digits 5–9 never form a valid tilde tail on Windows 2000+);
+   - `/*~1*/` … `/*~4*/` are compared against that baseline; a different status
+     means a short name with that tilde exists;
+   - `/*~0*/` (which can never exist) must behave differently, proving the
+     server is not simply rejecting every tilde pattern (patched behaviour).
+
+2. **Character set discovery.** With the working method and suffix, ShortX
+   asks `/*<c>*~N*` and `/*~N*<c>*` for each candidate character to learn
+   which characters occur in filename and extension positions. Only those are
+   tried during enumeration.
+
+3. **Enumeration.** For each tilde and character, the filename is grown one
+   character at a time using:
+   - `/<prefix>*~N*/` — does any short name start with this prefix?
+   - `/<prefix>~N*/` — is the filename part complete?
+   - `/<prefix>~N*/` exact request — does the full short name exist?
+   - `/<prefix>%3f*~N*/` — are there more characters before the tilde?
+     (`%3f` is an encoded `?`, matching exactly one character.)
+
+   Extensions are enumerated the same way starting from `.` up to three
+   characters. Completed names are classified and, when a directory, queued for
+   recursive scanning.
+
+4. **Long-name resolution.** For each finding, the wordlist index yields
+   candidates whose Windows 8.3 name matches the discovered short name (same
+   filename prefix and extension prefix). Each candidate is verified on the
+   server:
+   - `method` mode sends the unregistered `_` HTTP method; IIS answers
+     `405 Method Not Allowed` for existing paths and `404` otherwise.
+   - `status` mode compares the response against random non-existent paths.
+   - `auto` picks `method` when `_` returns `405`, otherwise `status`.
+
+### Why short names are only partially visible
+
+The 8.3 filename part is truncated to 6 characters followed by `~N`
+(`N` = 1..4), and the extension to 3 characters. Everything beyond that is
+lost, so enumeration can only recover `DEFAUL~1.ASP`, not `default.aspx`.
+Names that already fit in 8.3 format (for example `robots.txt` or
+`favicon.ico`) have **no** tilde alias and cannot be discovered this way.
+
+## Usage
+
+```text
+shortx scan   [flags] <url|@file>...
+shortx detect [flags] <url|@file>...
+shortx help [command]
+shortx version
+```
+
+- Targets may be full URLs or host names (`https://` is assumed when no scheme
+  is given). A target normally must end with a slash; ShortX appends one when
+  missing.
+- Any argument starting with `@` is treated as a file containing one target
+  per line (blank lines and `#` comments are ignored).
+- `detect` accepts the same flags as `scan` but stops after vulnerability
+  detection.
+
+### Target and HTTP flags
+
+| Flag | Description |
+| --- | --- |
+| `-u, --url URL` | Target URL (repeatable; positional arguments also accepted) |
+| `-H, --header "Name: Value"` | Extra request header, e.g. `Host: example.com` (repeatable) |
+| `-b, --cookie STRING` | Raw `Cookie` header value |
+| `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
+| `--auth USER:PASS` | HTTP Basic authentication credentials |
+| `-x, --proxy URL` | Proxy URL (`http`, `https` or `socks5`) |
+| `-k, --insecure` | Do not verify TLS certificates |
+| `-t, --timeout SECONDS` | Per-request timeout (default `10`) |
+| `--retries N` | Retries for transport-level failures (default `2`) |
+| `-c, --concurrency N` | Maximum concurrent HTTP requests (default `20`) |
+
+### Detection and enumeration flags
+
+| Flag | Description |
+| --- | --- |
+| `-p, --patience LEVEL` | `0` = quick probe list, `1` = thorough (more methods and suffixes) |
+| `--method METHOD` | Force the HTTP method used for wildcard probes |
+| `--suffix SUFFIX` | Force the suffix appended to wildcard probes (`--suffix=` forces an empty suffix) |
+| `--chars CHARS` | Filename characters to enumerate (default `ETAOINSHRDLUCMFWYPVBGKJQXZ0123456789-_$!~#'&()@^{}`) |
+| `--ext-chars CHARS` | Extension characters to enumerate (default: same as `--chars`) |
+| `-n, --no-recurse` | Do not scan discovered directories |
+| `--depth N` | Maximum recursion depth (default `4`; `0` = root only) |
+
+Character sets are upper-cased, de-duplicated and stripped of characters that
+cannot occur in an 8.3 name part (`. * ? / \ : < > | "` and whitespace). The
+`%` character is excluded from the default set because IIS has a quirk where
+characters following a percent sign can produce false positives; add it with
+`--chars` if you really need it.
+
+### Long-name resolution flags
+
+| Flag | Description |
+| --- | --- |
+| `-a, --autocomplete MODE` | `auto`, `method`, `status` or `none` (default `auto`) |
+| `-w, --wordlist FILE` | Extra candidate long names, one per line (repeatable) |
+| `--no-builtin-wordlist` | Disable the embedded wordlist |
+| `-F, --full-url` | Print resolved full URLs instead of bare names |
+
+### Output flags
+
+| Flag | Description |
+| --- | --- |
+| `--format FORMAT` | `human` or `json` (NDJSON events) (default `human`) |
+| `--json` | Shorthand for `--format json` |
+| `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
+| `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
+| `-q, --quiet` | Only print findings |
+| `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
+| `-V, --version` | Print version and exit |
+| `-h, --help` | Show help and exit |
+
+Short boolean flags can be grouped (`-kn`, `-qF`). Values can be attached to
+short flags (`-c50`, `-wlist.txt`) or separated with `=` for long flags
+(`--timeout=30`).
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Scan completed (whether or not targets are vulnerable) |
+| `1` | Runtime failure (for example no target was reachable, output file error) |
+| `2` | Usage or configuration error |
+| `130` | Interrupted (Ctrl-C) — partial results and summary are still printed |
+
+## Wordlists and long-name resolution
+
+The built-in wordlist covers common IIS and ASP.NET files/directories
+(`web.config`, `global.asax`, `default.aspx`, `iisstart.html`,
+`appsettings.json`, `aspnet_client`, `administrator`, backups, admin panels,
+and more). Candidates that already fit in 8.3 format are skipped automatically
+because Windows never generates tilde aliases for them.
+
+A custom wordlist is a plain text file with one candidate filename or directory
+name per line, for example:
+
+```text
+# comments and blank lines are ignored
+config.production.json
+customer-uploads
+backup_database_2024.sql
+```
+
+Paths are reduced to their last element, query strings and trailing dots are
+stripped, and names with invalid Windows characters or non-ASCII characters are
+ignored. Custom entries are appended after the built-in ones; use
+`--no-builtin-wordlist` to rely only on your list.
+
+Resolution caveats:
+
+- Windows checksum-style aliases (two characters plus four hex digits, such as
+  `A5FAB~1.HTM`) are produced when more than four names collide. They can be
+  enumerated like any other short name, but ShortX does not predict them, so
+  they will not be resolved.
+- When several candidates share the same 8.3 name (for example `default.asp`
+  would not be shortened, but other pairs such as `a.aspx` and `b.aspx` may
+  collide), candidates are tested in wordlist order and the first existing one
+  wins. Put the most likely names first in your own wordlist.
+- `method` mode relies on IIS returning `405` for existing paths with an
+  unregistered method. If that does not hold, `status` mode is used, which is
+  more prone to false positives when the server returns custom error pages.
+
+## JSON output
+
+`--format json` (or `--json`) emits one JSON object per line (NDJSON). Event
+types are distinguished by the `type` field:
+
+```json
+{"type":"target","url":"http://target.example/","server":"Microsoft-IIS/10.0","probe_status":404,"reachable":true}
+{"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
+{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
+{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":1,"files":1,"dirs":0,"resolved":1,"requests":1539,"retries":0,"errors":0,"duration_ms":41}
+```
+
+| Event `type` | Fields |
+| --- | --- |
+| `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `error` |
+| `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
+| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url` |
+| `log` | `level`, `message` (only with `-v`) |
+| `summary` | totals and request statistics |
+
+## Tips and troubleshooting
+
+- **"Not vulnerable" on a real IIS box?** Try `-p 1` (thorough methods and
+  suffixes), force a method/suffix (`--method OPTIONS --suffix /`) or retry —
+  some servers intermittently diverge on wildcard responses.
+- **HTTP to HTTPS redirects:** if the tool prints a redirect notice, scan the
+  final URL instead.
+- **WAF or rate limiting:** lower concurrency (`-c 5`), keep retries enabled,
+  and consider `--patience 1`. Unstable responses are automatically skipped
+  during calibration, but an aggressive WAF can still hide results.
+- **Protected sites:** pass `--auth user:pass`, `-b "cookie=..."` or headers
+  with `-H`. Enumeration and directory recursion work through the same
+  credentials.
+- **Detection is inconclusive for a single directory?** ShortX falls back to
+  the parent directory's working probe before running the full detection
+  matrix, so subdirectories are usually fast.
+- **Servers that are not IIS** (Kestrel, nginx, Apache) do not exhibit this
+  behaviour; the tool will simply report them as not vulnerable. The `[!] not
+  IIS?` hint next to the server banner is only a heuristic.
+
+## Mitigation
+
+Microsoft does not patch this behaviour; the supported fix is to disable
+8.3 name creation on the server. Existing files keep their aliases until they
+are renamed or stripped.
+
+```powershell
+# Disable 8.3 name creation globally (administrator shell)
+fsutil 8dot3name set 1
+# Equivalent registry value:
+# HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\NtfsDisable8dot3NameCreation = 1
+```
+
+Disable the setting **before** deploying the web root, or strip existing short
+names from the content directory with `fsutil 8dot3name strip` (review
+compatibility with legacy applications first).
+
+## Development
+
+```bash
+make build      # build ./shortx
+make test       # go test ./...
+make race       # go test -race ./...
+make vet        # go vet ./...
+make install    # go install .
+```
+
+Project layout:
+
+```text
+main.go                     entry point
+internal/cli/               argument parsing, help text, human/JSON reporters
+internal/scanner/           detection, enumeration, classification, autocomplete
+internal/scanner/wordlist.txt  embedded candidate long names
+internal/iismock/           emulated IIS server used by tests
+internal/version/           version string (overridable via -ldflags)
+```
+
+The test suite includes end-to-end scans against the emulated IIS server in
+`internal/iismock`: vulnerability detection, character-set discovery,
+enumeration (including `?` uncertainty markers), directory recursion, patched
+servers, forbidden/forced methods and suffixes, `status`/`method`/`none`
+resolution modes, JSON/quiet/output-file behavior and CLI error handling.
+
+## Credits and references
+
+- Original IIS tilde / 8.3 short name research by **Soroush Dalili**
+  ([@irsdl](https://github.com/irsdl/IIS-ShortName-Scanner)):
+  [Thirteen Years On: Advancing the Understanding of IIS Short File Name (SFN) Disclosure](https://soroush.me/blog/thirteen-years-on-advancing-the-understanding-of-iis-short-file-name-sfn-disclosure)
+  and the original paper *Microsoft IIS tilde character vulnerability*.
+- **bitquark**'s [shortscan](https://github.com/bitquark/shortscan) popularized
+  the detection calibration, wordlist-based long name recovery and the `_`
+  method existence check; it is a great reference implementation.
+- Thomas Galvin's research on the 8.3 short filename checksum algorithm.
+
+ShortX is an independent implementation written from scratch in Go; it is not
+affiliated with the projects above.
+
+## License
+
+[MIT](LICENSE) © 2026 Abu Raihan Biswas (zapstiko)

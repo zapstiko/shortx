@@ -1,0 +1,17 @@
+# Build output
+/shortx
+/dist/
+/bin/
+*.exe
+*.test
+*.out
+
+# Local results
+*.ndjson
+results/
+*.log
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

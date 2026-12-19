@@ -1,0 +1,249 @@
+package scanner
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"strings"
+	"sync"
+)
+
+// Path suffixes appended after the wildcard filename pattern. Different IIS
+// versions and configurations handle them differently, so detection tries a
+// range of them until one produces a stable, measurable signal.
+var quickSuffixes = []string{
+	"/",
+	"",
+	"/.aspx",
+	"?aspxerrorpath=/",
+}
+
+var thoroughSuffixes = []string{
+	"/",
+	"",
+	"/.aspx",
+	"/.asmx",
+	"/.ashx",
+	"/.asp",
+	"/.config",
+	"/.svc",
+	"/.xamlx",
+	"/.soap",
+	"/.rem",
+	"?aspxerrorpath=/",
+	"/.aspx?aspxerrorpath=/",
+	"/.vb",
+}
+
+// HTTP methods used for wildcard probes, ordered by how quickly/commonly they
+// produce a usable signal. The thorough list covers the full IANA method set.
+var quickMethods = []string{
+	"OPTIONS", "HEAD", "TRACE", "DEBUG", "GET", "POST", "PUT", "PATCH", "DELETE",
+}
+
+var thoroughMethods = []string{
+	"OPTIONS", "HEAD", "TRACE", "DEBUG", "GET", "POST", "PUT", "PATCH", "DELETE", "ACL",
+	"PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "SEARCH", "REPORT",
+	"VERSION-CONTROL", "CHECKOUT", "CHECKIN", "MERGE", "LABEL", "UPDATE", "BIND", "REBIND",
+	"UNBIND", "LINK", "UNLINK", "ORDERPATCH", "MKWORKSPACE", "MKACTIVITY", "MKCALENDAR",
+	"BASELINE-CONTROL", "MKREDIRECTREF", "UPDATEREDIRECTREF",
+}
+
+// detect finds a working (method, suffix) probe combination for dirURL and the
+// tilde numbers (~1..~4) that currently have 8.3 names behind them. When
+// preferred is non-nil (inherited from the parent directory) that combination
+// is tried first.
+func (s *Scanner) detect(ctx context.Context, dirURL string, preferred *Detection) (*Detection, error) {
+	suffixes := quickSuffixes
+	methods := quickMethods
+	if s.opts.Patience >= 1 {
+		suffixes = thoroughSuffixes
+		methods = thoroughMethods
+	}
+	if s.opts.Suffix != nil {
+		suffixes = []string{*s.opts.Suffix}
+	}
+	if s.opts.Method != "" {
+		methods = []string{s.opts.Method}
+	}
+
+	var lastErr error
+	sawStable := false
+
+	if preferred != nil {
+		det, stable, err := s.probeCombo(ctx, dirURL, preferred.Method, preferred.Suffix)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			lastErr = err
+		} else {
+			if stable {
+				sawStable = true
+			}
+			if det != nil {
+				s.logf("debug", "%s: inherited probe works (method=%s suffix=%q)", dirURL, det.Method, det.Suffix)
+				return det, nil
+			}
+			if stable {
+				s.logf("debug", "%s: inherited probe is stable but no 8.3 names matched", dirURL)
+				return nil, nil
+			}
+		}
+	}
+
+	for _, suffix := range suffixes {
+		for _, method := range methods {
+			if preferred != nil && method == preferred.Method && suffix == preferred.Suffix {
+				continue
+			}
+			det, stable, err := s.probeCombo(ctx, dirURL, method, suffix)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				lastErr = err
+				continue
+			}
+			if stable {
+				sawStable = true
+			}
+			if det != nil {
+				s.logf("debug", "%s: working probe method=%s suffix=%q tildes=%v pos=%d neg=%d",
+					dirURL, det.Method, det.Suffix, det.Tildes, det.Pos, det.Neg)
+				return det, nil
+			}
+		}
+	}
+
+	if lastErr != nil && !sawStable {
+		return nil, lastErr
+	}
+	return nil, nil
+}
+
+// probeCombo evaluates a single HTTP method + suffix combination.
+//
+// It first measures a negative baseline with tilde-less wildcard patterns
+// containing digits 5-9 ("*7*"), which can never match an 8.3 tilde alias.
+// Then it probes "*~1*" .. "*~4*": a status different from the baseline means
+// the wildcard matched an existing short name. To rule out servers that reject
+// every tilde pattern uniformly (patched behaviour), "*~0*" (which never
+// exists) must behave differently from the matching tilde pattern.
+//
+// stable reports whether the baseline responses were consistent, which lets
+// callers trust a "no tildes found" result for an inherited probe.
+func (s *Scanner) probeCombo(ctx context.Context, dirURL, method, suffix string) (*Detection, bool, error) {
+	neg := 0
+	for i := 0; i < 2; i++ {
+		n := 5 + rand.Intn(5)
+		res, err := s.client.do(ctx, method, fmt.Sprintf("%s*%d*%s", dirURL, n, suffix))
+		if err != nil {
+			return nil, false, err
+		}
+		if i > 0 && res.Status != neg {
+			return nil, false, nil // unstable response, skip this combination
+		}
+		neg = res.Status
+	}
+
+	var tildes []string
+	pos := 0
+	for i := 1; i <= 4; i++ {
+		res, err := s.client.do(ctx, method, fmt.Sprintf("%s*~%d*%s", dirURL, i, suffix))
+		if err != nil {
+			return nil, false, err
+		}
+		if res.Status == neg {
+			continue
+		}
+		res0, err := s.client.do(ctx, method, fmt.Sprintf("%s*~0*%s", dirURL, suffix))
+		if err != nil {
+			return nil, false, err
+		}
+		if res0.Status == res.Status {
+			continue // every tilde behaves the same: not a real 8.3 signal
+		}
+		tildes = append(tildes, fmt.Sprintf("~%d", i))
+		pos = res.Status
+	}
+	if len(tildes) == 0 {
+		return nil, true, nil
+	}
+	return &Detection{
+		Method: method,
+		Suffix: suffix,
+		Tildes: tildes,
+		Pos:    pos,
+		Neg:    neg,
+	}, true, nil
+}
+
+// buildCharsets discovers which filename and extension characters actually
+// occur behind each tilde. It is a cheap pre-filter that keeps the recursive
+// enumeration from trying every character at every position.
+func (s *Scanner) buildCharsets(ctx context.Context, dirURL string, det *Detection) (map[string]string, map[string]string) {
+	type probe struct {
+		tilde string
+		kind  byte // 'f' filename, 'e' extension
+		ch    rune
+		url   string
+	}
+	var probes []probe
+	for _, tilde := range det.Tildes {
+		for _, ch := range s.opts.Chars {
+			probes = append(probes, probe{
+				tilde: tilde, kind: 'f', ch: ch,
+				url: dirURL + "*" + escapeName(string(ch)) + "*" + tilde + "*" + det.Suffix,
+			})
+		}
+		for _, ch := range s.opts.ExtChars {
+			probes = append(probes, probe{
+				tilde: tilde, kind: 'e', ch: ch,
+				url: dirURL + "*" + tilde + "*" + escapeName(string(ch)) + "*" + det.Suffix,
+			})
+		}
+	}
+
+	hits := make([]bool, len(probes))
+	var wg sync.WaitGroup
+	for i := range probes {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			res, err := s.client.do(ctx, det.Method, probes[i].url)
+			if err == nil && res.Status != det.Neg {
+				hits[i] = true
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	fileBuf := make(map[string]*strings.Builder, len(det.Tildes))
+	extBuf := make(map[string]*strings.Builder, len(det.Tildes))
+	for _, tilde := range det.Tildes {
+		fileBuf[tilde] = &strings.Builder{}
+		extBuf[tilde] = &strings.Builder{}
+	}
+	for i, p := range probes {
+		if !hits[i] {
+			continue
+		}
+		if p.kind == 'f' {
+			fileBuf[p.tilde].WriteRune(p.ch)
+		} else {
+			extBuf[p.tilde].WriteRune(p.ch)
+		}
+	}
+
+	fileChars := make(map[string]string, len(det.Tildes))
+	extChars := make(map[string]string, len(det.Tildes))
+	for _, tilde := range det.Tildes {
+		fileChars[tilde] = fileBuf[tilde].String()
+		extChars[tilde] = extBuf[tilde].String()
+	}
+	return fileChars, extChars
+}
