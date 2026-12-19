@@ -67,12 +67,13 @@ Download the latest archive for your OS/architecture from the
 ### With Go
 
 ```bash
-go install github.com/zapstiko/shortx@latest
+go install github.com/zapstiko/shortx@main
 ```
 
-> Note: `v1.0.0` is retracted on the Go module proxy (an earlier repository
-> under this module path had published the same version). Use `v1.0.1` or
-> newer, or `@latest`.
+> Note: `@latest` / `@v1.0.0` cannot be used for this module because the public
+> Go module proxy permanently cached a different module under
+> `github.com/zapstiko/shortx@v1.0.0` from an earlier, deleted repository. The
+> `@main` query installs the current code from the default branch.
 
 ### From source
 
@@ -145,7 +146,7 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.0.6 · IIS 8.3 short filename enumeration
+ShortX v1.0.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
