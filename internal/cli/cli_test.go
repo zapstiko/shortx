@@ -100,6 +100,80 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+func TestParseArgsOptionalAutocompleteValue(t *testing.T) {
+	// --autocomplete followed by a URL: the URL stays positional and the mode
+	// defaults to auto.
+	c := defaultConfig()
+	pos, err := parseArgs([]string{"--autocomplete", "https://example.com/"}, flagDefs(&c))
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if c.autocomplete != "auto" || len(pos) != 1 || pos[0] != "https://example.com/" {
+		t.Errorf("--autocomplete URL: autocomplete=%q pos=%v", c.autocomplete, pos)
+	}
+
+	// -r followed by another flag.
+	c = defaultConfig()
+	pos, err = parseArgs([]string{"-r", "-d", "http://example.com/"}, flagDefs(&c))
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if c.autocomplete != "auto" || !c.detectOnly || len(pos) != 1 || pos[0] != "http://example.com/" {
+		t.Errorf("-r -d URL: autocomplete=%q detectOnly=%v pos=%v", c.autocomplete, c.detectOnly, pos)
+	}
+
+	// No following token at all.
+	c = defaultConfig()
+	pos, err = parseArgs([]string{"--autocomplete"}, flagDefs(&c))
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if c.autocomplete != "auto" || len(pos) != 0 {
+		t.Errorf("--autocomplete alone: autocomplete=%q pos=%v", c.autocomplete, pos)
+	}
+
+	// Explicit known modes are still consumed, in every spelling.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-r", "method", "http://example.com/"}, "method"},
+		{[]string{"--autocomplete", "status", "http://example.com/"}, "status"},
+		{[]string{"--autocomplete=none", "http://example.com/"}, "none"},
+		{[]string{"-r=auto"}, "auto"},
+		{[]string{"-rstatus"}, "status"},
+	} {
+		c = defaultConfig()
+		pos, err = parseArgs(tc.args, flagDefs(&c))
+		if err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		if c.autocomplete != tc.want {
+			t.Errorf("%v: autocomplete = %q, want %q", tc.args, c.autocomplete, tc.want)
+		}
+		if len(tc.args) > 0 && tc.args[0] == "http://example.com/" {
+			t.Errorf("unexpected positional")
+		}
+	}
+	// URL-like tokens after -r are left positional.
+	for _, tok := range []string{"10.0.0.5", "target.example", "@targets.txt", "localhost:8080"} {
+		c = defaultConfig()
+		pos, err = parseArgs([]string{"-r", tok}, flagDefs(&c))
+		if err != nil || c.autocomplete != "auto" || len(pos) != 1 || pos[0] != tok {
+			t.Errorf("-r %s: err=%v autocomplete=%q pos=%v", tok, err, c.autocomplete, pos)
+		}
+	}
+	// Unknown non-URL words are consumed as the mode so validation can reject them.
+	c = defaultConfig()
+	if _, err := parseArgs([]string{"-r", "weird"}, flagDefs(&c)); err != nil {
+		t.Errorf("parseArgs(-r weird): %v", err)
+	}
+	if c.autocomplete != "weird" {
+		t.Errorf("autocomplete = %q, want weird (to be rejected by validation)", c.autocomplete)
+	}
+}
+
 func TestParseArgsErrors(t *testing.T) {
 	cases := [][]string{
 		{"--bogus"},
@@ -136,7 +210,7 @@ func TestCLIHelpAndVersion(t *testing.T) {
 			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") ||
 			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") ||
 			!strings.Contains(out, "-a, --add-url URL") || !strings.Contains(out, "-l, --list FILE") ||
-			!strings.Contains(out, "-r, --autocomplete MODE") {
+			!strings.Contains(out, "-r, --autocomplete [MODE]") {
 			t.Errorf("%v: code=%d", args, code)
 		}
 		if strings.Contains(out, "COMMANDS") {
@@ -519,6 +593,40 @@ func TestCLITargetFile(t *testing.T) {
 	}
 	if got := len(nonEmptyLines(out)); got != 12 {
 		t.Errorf("findings from @file target = %d, want 12:\n%s", got, out)
+	}
+}
+
+func TestCLIAutocompleteOptionalMode(t *testing.T) {
+	_, base := startMock(t, false)
+	wl := writeExtraWordlist(t)
+
+	// --autocomplete <url> (mode omitted → auto) still resolves full names.
+	code, out, errOut := runCLI("--autocomplete", base, "-w", wl, "--json")
+	if code != 0 {
+		t.Fatalf("--autocomplete URL: exit code = %d, stderr=%q", code, errOut)
+	}
+	lines := nonEmptyLines(out)
+	var sum struct {
+		Type string `json:"type"`
+		scanner.Summary
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.Targets != 1 || sum.Resolved != 12 {
+		t.Errorf("--autocomplete URL summary = %+v, want 1 target / 12 resolved", sum.Summary)
+	}
+
+	// -r followed by a flag then the target also works.
+	code, out, errOut = runCLI("-r", "-q", base, "-w", wl)
+	if code != 0 {
+		t.Fatalf("-r -q URL: exit code = %d, stderr=%q", code, errOut)
+	}
+	if got := len(nonEmptyLines(out)); got != 12 {
+		t.Errorf("-r -q URL: finding lines = %d, want 12", got)
+	}
+	if !strings.Contains(out, "web.config") {
+		t.Errorf("-r -q URL: expected resolved full names in output")
 	}
 }
 

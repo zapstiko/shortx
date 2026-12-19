@@ -34,6 +34,11 @@ type scanResult struct {
 
 func runMockScan(t *testing.T, patched bool, mutate func(*Options)) scanResult {
 	t.Helper()
+	return runMockScanWith(t, patched, nil, mutate)
+}
+
+func runMockScanWith(t *testing.T, patched bool, setup func(*iismock.Server), mutate func(*Options)) scanResult {
+	t.Helper()
 
 	wl := filepath.Join(t.TempDir(), "extra.txt")
 	if err := os.WriteFile(wl, []byte(testWordlist), 0o644); err != nil {
@@ -41,6 +46,9 @@ func runMockScan(t *testing.T, patched bool, mutate func(*Options)) scanResult {
 	}
 
 	mock := iismock.New(patched)
+	if setup != nil {
+		setup(mock)
+	}
 	srv := httptest.NewServer(mock)
 	defer srv.Close()
 
@@ -388,6 +396,33 @@ func TestScanThoroughPatience(t *testing.T) {
 	res := runMockScan(t, false, func(o *Options) { o.Patience = 1 })
 	if res.summary.Findings != 12 || res.summary.Vulnerable != 1 {
 		t.Errorf("summary = %+v, want 12 findings on a vulnerable target", res.summary)
+	}
+}
+
+func TestScanAutocompleteOracleRejected(t *testing.T) {
+	// "_" is rejected with 400 everywhere: detection switches to the status
+	// oracle and all fixture names still resolve.
+	res := runMockScanWith(t, false, func(m *iismock.Server) { m.MethodOracleMode = 1 }, nil)
+	if res.summary.Findings != 12 || res.summary.Resolved != 12 {
+		t.Errorf("oracle mode 1: summary = %+v, want 12 findings / 12 resolved", res.summary)
+	}
+}
+
+func TestScanAutocompleteAutoFallback(t *testing.T) {
+	// "_" returns 405 only for the site root: auto mode starts with the method
+	// oracle, which confirms no candidates, then falls back to the status
+	// oracle and still resolves every fixture name.
+	res := runMockScanWith(t, false, func(m *iismock.Server) { m.MethodOracleMode = 2 }, nil)
+	if res.summary.Findings != 12 || res.summary.Resolved != 12 {
+		t.Errorf("oracle mode 2 auto: summary = %+v, want 12 findings / 12 resolved", res.summary)
+	}
+
+	// Forcing the method oracle disables the fallback, so nothing resolves.
+	res = runMockScanWith(t, false, func(m *iismock.Server) { m.MethodOracleMode = 2 }, func(o *Options) {
+		o.Autocomplete = AutocompleteMethod
+	})
+	if res.summary.Findings != 12 || res.summary.Resolved != 0 {
+		t.Errorf("oracle mode 2 forced method: summary = %+v, want 12 findings / 0 resolved", res.summary)
 	}
 }
 

@@ -237,8 +237,11 @@ ShortX follows a four-stage process:
    server:
    - `method` mode sends the unregistered `_` HTTP method; IIS answers
      `405 Method Not Allowed` for existing paths and `404` otherwise.
-   - `status` mode compares the response against random non-existent paths.
-   - `auto` picks `method` when `_` returns `405`, otherwise `status`.
+   - `status` mode compares the response against random non-existent paths that
+     use the same extension as the candidate (for example `.aspx` or `.config`).
+   - `auto` picks `method` when `_` returns `405`, otherwise `status`; if the
+     preferred oracle cannot confirm any candidate, it falls back to the other
+     one. The mode may be omitted (`--autocomplete` / `-r` alone means `auto`).
 
 ### Why short names are only partially visible
 
@@ -310,7 +313,7 @@ characters following a percent sign can produce false positives; add it with
 
 | Flag | Description |
 | --- | --- |
-| `-r, --autocomplete MODE` | `auto`, `method`, `status` or `none` (default `auto`) |
+| `-r, --autocomplete [MODE]` | `auto`, `method`, `status` or `none` (default `auto`). The mode may be omitted for `auto`, e.g. `shortx --autocomplete https://target.example/` |
 | `-w, --wordlist FILE` | Extra candidate long names, one per line (repeatable) |
 | `--no-builtin-wordlist` | Disable the embedded wordlist |
 | `-F, --full-url` | Print resolved full URLs instead of bare names |

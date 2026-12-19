@@ -29,10 +29,11 @@ type dirScan struct {
 	dirs []dirRef
 
 	// Long-name resolution state.
-	acMu        sync.Mutex
-	acMode      string
-	negStatuses map[int]bool
-	tested      map[string]bool
+	acMu     sync.Mutex
+	acMode   string
+	negMu    sync.Mutex
+	negByExt map[string]map[int]bool
+	tested   map[string]bool
 }
 
 func newDirScan(s *Scanner, target, dirURL, relDir string, det *Detection, depth int) *dirScan {

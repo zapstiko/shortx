@@ -42,6 +42,14 @@ type Server struct {
 	root    *entry
 	patched bool
 	count   atomic.Int64
+
+	// MethodOracleMode changes how the unregistered "_" method behaves:
+	//   0: IIS-like — 405 for existing paths, 404 for missing ones (default)
+	//   1: every "_" request is rejected with 400 (auto mode uses the status oracle)
+	//   2: 405 only for the site root, 404 everywhere else (the preferred method
+	//      oracle confirms no candidates; auto mode falls back to the status oracle)
+	// Set it before the server starts serving requests.
+	MethodOracleMode int
 }
 
 // New returns a mock server populated with a small realistic web root. When
@@ -143,6 +151,19 @@ func (m *Server) resolveDir(segs []string) *entry {
 
 func (m *Server) serveExact(w http.ResponseWriter, r *http.Request, segs []string, trailingSlash bool) {
 	if r.Method == InvalidMethod {
+		switch m.MethodOracleMode {
+		case 1:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("bad method"))
+			return
+		case 2:
+			if len(segs) == 0 && trailingSlash {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		node, ok := m.resolveEntry(segs)
 		if !ok || (trailingSlash && !node.isDir) {
 			w.WriteHeader(http.StatusNotFound)

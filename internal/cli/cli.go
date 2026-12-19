@@ -282,6 +282,34 @@ func readTargetFile(path string) ([]string, error) {
 	return out, nil
 }
 
+// autocompleteFlag accepts an optional mode; an omitted mode selects "auto".
+func autocompleteFlag(dst *string) func(string) error {
+	return func(v string) error {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			v = scanner.AutocompleteAuto
+		}
+		*dst = v
+		return nil
+	}
+}
+
+// acceptAutocompleteValue decides whether the token following --autocomplete /
+// -r is its mode. Known modes are always consumed; URL-like tokens (for example
+// "--autocomplete https://host/" or "--autocomplete 10.0.0.5") are left as
+// positional targets, and other words are consumed so the mode validation
+// reports a helpful error.
+func acceptAutocompleteValue(next string) bool {
+	if strings.HasPrefix(next, "-") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(next)) {
+	case scanner.AutocompleteAuto, scanner.AutocompleteMethod, scanner.AutocompleteStatus, scanner.AutocompleteNone:
+		return true
+	}
+	return !strings.ContainsAny(next, ".:/@")
+}
+
 func flagDefs(c *config) []*flagDef {
 	return []*flagDef{
 		// Targets and HTTP options.
@@ -309,7 +337,7 @@ func flagDefs(c *config) []*flagDef {
 		{long: "depth", arg: "N", usage: "maximum directory recursion depth (0 = root only)", set: intFlag(&c.depth)},
 
 		// Long-name resolution.
-		{long: "autocomplete", short: "r", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: stringFlag(&c.autocomplete)},
+		{long: "autocomplete", short: "r", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: autocompleteFlag(&c.autocomplete), optValue: true, acceptNext: acceptAutocompleteValue},
 		{long: "wordlist", short: "w", arg: "FILE", usage: "extra wordlist of candidate long names (repeatable)", set: sliceFlag(&c.wordlists)},
 		{long: "no-builtin-wordlist", usage: "disable the embedded wordlist", set: boolFlag(&c.noBuiltin)},
 		{long: "full-url", short: "F", usage: "print resolved full URLs instead of bare names", set: boolFlag(&c.fullURL)},
@@ -366,7 +394,7 @@ DETECTION AND ENUMERATION
       --depth N               maximum directory recursion depth (default %d; 0 = root only)
 
 LONG-NAME RESOLUTION
-  -r, --autocomplete MODE     auto, method, status or none (default auto)
+  -r, --autocomplete [MODE]   auto, method, status or none (default auto)
   -w, --wordlist FILE         extra wordlist of candidate long names (repeatable)
       --no-builtin-wordlist   disable the embedded wordlist
   -F, --full-url              print resolved full URLs instead of bare names

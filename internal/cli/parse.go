@@ -13,6 +13,13 @@ type flagDef struct {
 	arg   string // placeholder for the value; empty for boolean flags
 	usage string
 	set   func(value string) error
+
+	// optValue marks flags whose value may be omitted (for example
+	// "--autocomplete URL" means auto mode plus a positional target).
+	// acceptNext decides whether the following argument should be consumed as
+	// the flag's value when no "=value" was given.
+	optValue   bool
+	acceptNext func(next string) bool
 }
 
 // parseArgs parses GNU-style flags interspersed with positional arguments.
@@ -57,11 +64,19 @@ func parseArgs(args []string, defs []*flagDef) (positional []string, err error) 
 			if d == nil {
 				return nil, fmt.Errorf("unknown flag --%s", name)
 			}
-			if d.arg == "" {
+			switch {
+			case d.arg == "":
 				if !hasVal {
 					val = "true"
 				}
-			} else if !hasVal {
+			case hasVal:
+				// value attached with "="
+			case d.optValue:
+				if i < len(args) && (d.acceptNext == nil || d.acceptNext(args[i])) {
+					val = args[i]
+					i++
+				}
+			default:
 				if i >= len(args) {
 					return nil, fmt.Errorf("flag --%s requires a value", name)
 				}
@@ -88,10 +103,16 @@ func parseArgs(args []string, defs []*flagDef) (positional []string, err error) 
 					continue
 				}
 				var val string
-				if len(rest) > 0 {
+				switch {
+				case len(rest) > 0:
 					val = strings.TrimPrefix(rest, "=")
 					rest = ""
-				} else {
+				case d.optValue:
+					if i < len(args) && (d.acceptNext == nil || d.acceptNext(args[i])) {
+						val = args[i]
+						i++
+					}
+				default:
 					if i >= len(args) {
 						return nil, fmt.Errorf("flag -%s requires a value", ch)
 					}
