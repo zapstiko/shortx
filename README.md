@@ -18,7 +18,8 @@ recursively (for example `WEB~1.CON`, `DEFAUL~1.ASP` or `ADMINI~1`), and tries
 to resolve them back to their full filenames (`web.config`, `default.aspx`,
 `administrator`) using a wordlist and live existence checks.
 
-It is a single static binary with **zero third-party dependencies**.
+It is a single binary with **zero third-party dependencies**; release builds
+are statically linked (`CGO_ENABLED=0`).
 
 > **Legal notice:** ShortX is provided for authorized security testing,
 > penetration tests, CTFs and educational use only. Only run it against
@@ -48,10 +49,11 @@ It is a single static binary with **zero third-party dependencies**.
   (`--format json`) and optional output file (`-o`).
 - **Practical for real engagements** — custom headers, cookies, Basic auth,
   proxy support, TLS verification skip, retries, concurrency limit, graceful
-  interruption and multiple `--patience` levels.
+  interruption and adjustable `--patience` thoroughness.
 - **Built-in self-update** — `shortx --update` fetches the latest GitHub
   release, verifies its SHA-256 checksum and replaces the installed binary in
-  place (keeping the previous one as `shortx.old`).
+  place (keeping the previous one as `shortx.old`, or `shortx.exe.old` on
+  Windows).
 - **Tested end-to-end** — unit tests plus an emulated IIS server exercising
   detection, enumeration, recursion and resolution.
 
@@ -88,7 +90,8 @@ shortx --update    # or: shortx -U
 ```
 
 `--update` replaces the binary that is currently running, wherever it is
-installed (`~/go/bin/shortx`, `/usr/local/bin/shortx`, `~/go/bin/shortx.exe`, …):
+installed (`~/go/bin/shortx`, `/usr/local/bin/shortx`,
+`%USERPROFILE%\go\bin\shortx.exe` on Windows, …):
 
 1. queries the latest release on GitHub,
 2. downloads `shortx_<version>_<os>_<arch>.tar.gz` for the current platform
@@ -96,13 +99,15 @@ installed (`~/go/bin/shortx`, `/usr/local/bin/shortx`, `~/go/bin/shortx.exe`, �
 3. verifies the archive's SHA-256 checksum (the update is refused on mismatch
    or when no checksum entry exists),
 4. swaps the binary into place and keeps the previous version next to it as
-   `shortx.old` for manual rollback.
+   `<binary>.old` (`shortx.old`, or `shortx.exe.old` on Windows) for manual
+   rollback.
 
 If ShortX is installed in a write-protected directory, re-run with elevated
-privileges (e.g. `sudo shortx --update`). Set `GITHUB_TOKEN` (or `GH_TOKEN`) to
-avoid the unauthenticated GitHub API rate limit, and pass `--proxy URL` when
-GitHub is only reachable through a proxy. If the installed version is already
-the latest, the command exits successfully without changing anything.
+privileges (for example `sudo "$(command -v shortx)" --update`). Set
+`GITHUB_TOKEN` (or `GH_TOKEN`) to avoid the unauthenticated GitHub API rate
+limit, and pass `--proxy URL` when GitHub is only reachable through a proxy.
+If the installed version is already the latest, the command exits successfully
+without changing anything.
 
 ## Quick start
 
@@ -140,7 +145,7 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.0.5 · IIS 8.3 short filename enumeration
+ShortX v1.0.6 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
@@ -164,6 +169,12 @@ by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 [*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1539 retries=0 errors=0
 ```
 
+The scan above ran against the bundled test fixture; `extra.txt` supplies the
+fixture's candidate names that are not in the built-in wordlist (`test.soap`,
+`secret.config`, `database_backup.bak`, `readmefile`, `redirect.aspx`,
+`mobile.aspx`). Finding order can vary between runs because requests are
+concurrent.
+
 How to read the results:
 
 - `FILE` / `DIR` is a best-effort classification (IIS redirects directory
@@ -182,16 +193,17 @@ old `8.3` limits (for example `web.config` becomes `WEB~1.CON` and
 URLs containing a tilde to be resolved against these aliases, which leaks
 information about their existence.
 
-ShortX follows a three-stage process:
+ShortX follows a four-stage process:
 
 1. **Detection / calibration.** For each directory, combinations of HTTP
    methods (`OPTIONS`, `HEAD`, `TRACE`, `DEBUG`, `GET`, `POST`, …) and path
    suffixes (`/`, empty, `/.aspx`, `?aspxerrorpath=/`, …) are probed with
    wildcard paths:
-   - `/*7*/`, `/*9*/`, … establish a baseline status for a non-matching
-     wildcard (digits 5–9 never form a valid tilde tail on Windows 2000+);
+   - `/*7*/`, `/*9*/`, … — tilde-less wildcard patterns with digits 5–9
+     establish a baseline status for a non-matching request;
    - `/*~1*/` … `/*~4*/` are compared against that baseline; a different status
-     means a short name with that tilde exists;
+     means an 8.3 name with that tilde tail exists (Windows 2000+ only creates
+     tails `~1`–`~4`);
    - `/*~0*/` (which can never exist) must behave differently, proving the
      server is not simply rejecting every tilde pattern (patched behaviour).
 
@@ -201,10 +213,11 @@ ShortX follows a three-stage process:
    tried during enumeration.
 
 3. **Enumeration.** For each tilde and character, the filename is grown one
-   character at a time using:
+   character at a time using these probes (shown with the suffix `/`; the
+   calibrated suffix is substituted when a different one works better):
    - `/<prefix>*~N*/` — does any short name start with this prefix?
    - `/<prefix>~N*/` — is the filename part complete?
-   - `/<prefix>~N*/` exact request — does the full short name exist?
+   - `/<prefix>~N/` — does the exact short name exist?
    - `/<prefix>%3f*~N*/` — are there more characters before the tilde?
      (`%3f` is an encoded `?`, matching exactly one character.)
 
@@ -238,8 +251,8 @@ shortx --version
 ```
 
 - Targets may be full URLs or host names (`https://` is assumed when no scheme
-  is given). A target normally must end with a slash; ShortX appends one when
-  missing.
+  is given). A trailing slash is added when missing, and query strings and
+  fragments are dropped.
 - Any argument starting with `@` is treated as a file containing one target
   per line (blank lines and `#` comments are ignored).
 - Use `-d` / `--detect-only` to stop after vulnerability detection without
@@ -302,6 +315,11 @@ characters following a percent sign can produce false positives; add it with
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `-q, --quiet` | Only print findings |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
+
+### Update and miscellaneous flags
+
+| Flag | Description |
+| --- | --- |
 | `-U, --update` | Update the installed binary to the latest GitHub release and exit |
 | `-V, --version` | Print version and exit |
 | `-h, --help` | Show help and exit |
@@ -314,9 +332,9 @@ short flags (`-c50`, `-wlist.txt`) or separated with `=` for long flags
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Scan completed (whether or not targets are vulnerable) |
-| `1` | Runtime failure (for example no target was reachable, output file error) |
-| `2` | Usage or configuration error |
+| `0` | Success: the scan completed (vulnerable or not), or `--update` succeeded / was already up to date |
+| `1` | Runtime failure: no target was reachable, the update failed, or the output file could not be written |
+| `2` | Usage or configuration error (unknown flags, invalid values, missing targets, removed subcommands) |
 | `130` | Interrupted (Ctrl-C) — partial results and summary are still printed |
 
 ## Wordlists and long-name resolution
@@ -344,14 +362,15 @@ ignored. Custom entries are appended after the built-in ones; use
 
 Resolution caveats:
 
-- Windows checksum-style aliases (two characters plus four hex digits, such as
-  `A5FAB~1.HTM`) are produced when more than four names collide. They can be
+- Windows checksum-style aliases (one or two leading filename characters plus
+  four hex digits, such as `A5FAB~1.HTM`) are generated when more than four
+  names in a directory collide on the same short prefix. They can be
   enumerated like any other short name, but ShortX does not predict them, so
   they will not be resolved.
-- When several candidates share the same 8.3 name (for example `default.asp`
-  would not be shortened, but other pairs such as `a.aspx` and `b.aspx` may
-  collide), candidates are tested in wordlist order and the first existing one
-  wins. Put the most likely names first in your own wordlist.
+- When several candidates share the same 8.3 name (for example `default.aspx`
+  and `default2.aspx` both shorten to `DEFAUL~N.ASP`), candidates are tested
+  in wordlist order and the first existing one wins. Put the most likely names
+  first in your own wordlist.
 - `method` mode relies on IIS returning `405` for existing paths with an
   unregistered method. If that does not hold, `status` mode is used, which is
   more prone to false positives when the server returns custom error pages.
@@ -359,13 +378,14 @@ Resolution caveats:
 ## JSON output
 
 `--format json` (or `--json`) emits one JSON object per line (NDJSON). Event
-types are distinguished by the `type` field:
+types are distinguished by the `type` field. Example events (trimmed to one
+finding; the summary reflects the sample scan above):
 
 ```json
 {"type":"target","url":"http://target.example/","server":"Microsoft-IIS/10.0","probe_status":404,"reachable":true}
 {"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
 {"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
-{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":1,"files":1,"dirs":0,"resolved":1,"requests":1539,"retries":0,"errors":0,"duration_ms":41}
+{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1539,"retries":0,"errors":0,"duration_ms":25}
 ```
 
 | Event `type` | Fields |
@@ -373,8 +393,12 @@ types are distinguished by the `type` field:
 | `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `error` |
 | `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
 | `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url` |
-| `log` | `level`, `message` (only with `-v`) |
-| `summary` | totals and request statistics |
+| `log` | `level`, `message` (only with `-v` / `-vv`) |
+| `summary` | `targets`, `reachable`, `vulnerable`, `findings`, `files`, `dirs`, `resolved`, `requests`, `retries`, `errors`, `duration_ms` |
+
+`probe_status` is the HTTP status of the initial fingerprint request (the
+target URL with `.aspx` appended, e.g. `http://target.example/.aspx`), not a
+scan result. Optional fields with empty values are omitted.
 
 ## Tips and troubleshooting
 
@@ -394,7 +418,7 @@ types are distinguished by the `type` field:
   matrix, so subdirectories are usually fast.
 - **Servers that are not IIS** (Kestrel, nginx, Apache) do not exhibit this
   behaviour; the tool will simply report them as not vulnerable. The `[!] not
-  IIS?` hint next to the server banner is only a heuristic.
+  IIS?` hint on the `Server` line is only a heuristic.
 
 ## Mitigation
 
@@ -416,11 +440,14 @@ compatibility with legacy applications first).
 ## Development
 
 ```bash
-make build      # build ./shortx
+make build      # build ./shortx with version metadata
+make install    # go install . with version metadata
 make test       # go test ./...
 make race       # go test -race ./...
 make vet        # go vet ./...
-make install    # go install .
+make fmt        # gofmt -w .
+make check      # vet + test
+make clean      # remove ./shortx and dist/
 ```
 
 Project layout:
@@ -437,9 +464,10 @@ internal/version/           version string (overridable via -ldflags)
 
 The test suite includes end-to-end scans against the emulated IIS server in
 `internal/iismock`: vulnerability detection, character-set discovery,
-enumeration (including `?` uncertainty markers), directory recursion, patched
-servers, forbidden/forced methods and suffixes, `status`/`method`/`none`
-resolution modes, JSON/quiet/output-file behavior and CLI error handling.
+enumeration (including `?` uncertainty markers), directory recursion, depth
+limits, patched servers, forced methods and suffixes, detect-only mode,
+unreachable targets, `status`/`method`/`none` resolution modes,
+JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe

@@ -225,7 +225,7 @@ type TargetInfo struct {
 	Server    string `json:"server,omitempty"`
 	ASPNet    string `json:"aspnet_version,omitempty"`
 	PoweredBy string `json:"powered_by,omitempty"`
-	Status    int    `json:"status,omitempty"`
+	Status    int    `json:"probe_status,omitempty"`
 	Reachable bool   `json:"reachable"`
 	Redirect  string `json:"redirect,omitempty"`
 	Error     string `json:"error,omitempty"`

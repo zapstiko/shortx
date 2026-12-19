@@ -377,8 +377,9 @@ EXAMPLES
   shortx -d https://example.com/
   shortx --update
 
-Exit status is 0 when the scan completed, 1 on runtime failure (for example no
-reachable targets) and 2 on usage errors.
+Exit status: 0 on success (scan completed, or update succeeded), 1 on runtime
+failure (for example no reachable targets), 2 on usage errors, 130 if
+interrupted.
 
 ShortX is intended for authorized security testing only.
 `, version.String(), version.Author, int(scanner.DefaultTimeout/time.Second), scanner.DefaultRetries, scanner.DefaultConcurrency,

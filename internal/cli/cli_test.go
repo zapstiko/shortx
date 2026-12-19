@@ -341,6 +341,9 @@ func TestCLIJSON(t *testing.T) {
 			if err := json.Unmarshal([]byte(ln), &targetEv); err != nil {
 				t.Fatalf("target event: %v", err)
 			}
+			if !strings.Contains(ln, `"probe_status":404`) || strings.Contains(ln, `"status":`) {
+				t.Errorf("target event should report probe_status, got %s", ln)
+			}
 		case "finding":
 			var f struct {
 				Type string `json:"type"`
@@ -386,6 +389,9 @@ func TestCLIJSON(t *testing.T) {
 	}
 	if targetEv.Type != "target" || targetEv.URL != target || !targetEv.Reachable || targetEv.Server != "Microsoft-IIS/10.0" {
 		t.Errorf("target event = %+v", targetEv)
+	}
+	if targetEv.Status != 404 {
+		t.Errorf("target probe status = %d, want 404", targetEv.Status)
 	}
 
 	sum := summaryEv.Summary
