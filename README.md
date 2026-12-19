@@ -50,12 +50,13 @@ are statically linked (`CGO_ENABLED=0`).
   existence oracle (`_` HTTP method `405` check, or status-code comparison),
   and **extension mixing** against 220+ IIS file extensions (for example stem
   `test` + `soap` → `test.soap`).
-- **Sensitive & interesting response alerts** — resolved files are fetched and
+- **Sensitive & interesting response checks** — resolved files are fetched and
   analysed: sensitive files (configuration, backups, keys, archives, database
-  dumps, source code) are marked `[SENSITIVE]`, and interesting responses
-  (exposed connection strings, machineKey, stack traces, directory listings,
-  `X-SourceFiles` headers, private keys) are highlighted as alerts. Sensitive
-  findings are listed again with full URLs at the end of the run.
+  dumps, source code) and interesting responses (exposed connection strings,
+  machineKey, stack traces, directory listings, `X-SourceFiles` headers, private
+  keys) are reported as `alert` events and extra finding/summary fields in JSON
+  output (`--json`). Human terminal output stays clean: findings show only the
+  short name and resolved full URL.
 - **Tor support** — `--tor` routes every request through Tor's SOCKS5 proxy
   (default `127.0.0.1:9050`; use `--tor-proxy 127.0.0.1:9150` for Tor Browser)
   with DNS resolved through the proxy, which helps avoid IP blocks.
@@ -162,38 +163,28 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.3.0 · IIS 8.3 short filename enumeration
+ShortX v1.4.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
     Server   BaseHTTP Python/3.15.3, Microsoft-IIS/10.0
 [+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
   [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
+  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
   [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
-  [FILE] /WEB~1.CON?  ->  http://target.example/web.config  [SENSITIVE]
-[!] Sensitive http://target.example/web.config  — sensitive file is accessible (HTTP 200)
-  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax  [SENSITIVE]
-[!] Sensitive http://target.example/global.asax  — sensitive file is accessible (HTTP 200)
   [FILE] /README?~1  ->  http://target.example/readmefile
+  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
   [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
+  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
   [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
   [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
-  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
 [*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
   [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
-  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config  [SENSITIVE]
-[!] Sensitive http://target.example/administrator/secret.config  — sensitive file is accessible (HTTP 200)
+  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
-  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak  [SENSITIVE]
-[!] Sensitive http://target.example/administrator/backupfiles/database_backup.bak  — sensitive file is accessible (HTTP 200)
+  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
 
-[!] Sensitive findings (4):
-    http://target.example/web.config  — sensitive file is accessible (HTTP 200)
-    http://target.example/global.asax  — sensitive file is accessible (HTTP 200)
-    http://target.example/administrator/secret.config  — sensitive file is accessible (HTTP 200)
-    http://target.example/administrator/backupfiles/database_backup.bak  — sensitive file is accessible (HTTP 200)
-
-[*] Finished in 0.15s · targets=1 vulnerable=1 skipped=0 findings=12 (files=10 dirs=2 resolved=12) sensitive=4 alerts=4 requests=1551 retries=0 errors=0
+[*] Finished in 0.13s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1551 retries=0 errors=0
 ```
 
 The scan above ran against the bundled test fixture; `extra.txt` supplies the
@@ -212,16 +203,12 @@ How to read the results:
 - `-> URL` is the resolved full URL, shown by default; it only appears after the
   candidate was confirmed to exist on the server. Use `--no-full-url` to print
   bare resolved names instead.
-- `[SENSITIVE]` marks files that look security-relevant (configuration, backups,
-  keys, archives, database dumps, source code; see
-  [Sensitive & interesting responses](#sensitive--interesting-responses)).
-- `[!] Sensitive <url> — <reason>` / `[!] Interesting <url> — <reason>` alert
-  lines highlight exposed sensitive files and interesting responses (for
-  example connection strings, stack traces or directory listings). Sensitive
-  hits are listed once more with their full URLs under **Sensitive findings**
-  before the summary.
 - `[-] Ignoring target ...` means the target is not IIS-related or not
-  vulnerable; it is skipped and counted as `skipped` in the summary.
+  vulnerable; it is skipped and counted as `skipped` in the JSON summary.
+- Human output is intentionally compact: only findings and the summary are
+  shown. Sensitive files and interesting responses found during response
+  inspection are available as `alert` events and extra fields in JSON output
+  (see [Sensitive & interesting responses](#sensitive--interesting-responses)).
 - `[i] Target redirects to <url> — scanning it instead` appears when the
   fingerprint probe was redirected to the same path on another scheme/host
   (for example `http://` → `https://`); enumeration continues on that URL.
@@ -373,7 +360,7 @@ characters following a percent sign can produce false positives; add it with
 | `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `--no-full-url` | Print bare resolved names instead of full URLs (full URLs are the default) |
-| `-q, --quiet` | Only print findings and alerts |
+| `-q, --quiet` | Only print findings (`alert` events are still emitted in JSON mode) |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
 
 ### Update and miscellaneous flags
@@ -461,24 +448,27 @@ Resolution caveats:
 
 After a filename is resolved, ShortX requests its full URL and inspects the
 response (headers and the first 8 KiB of the body). The fingerprint response of
-each target is inspected the same way.
+each target is inspected the same way. Results are reported as extra fields and
+`alert` events in JSON output (`--json`); human terminal output keeps the
+compact v1.1.0 design (findings with full URLs plus the summary line).
 
 - **Sensitive findings** — files whose extension or name suggests configuration,
   credentials, backups, archives, database dumps, source code or key material
   (`config`, `bak`, `zip`, `sql`, `mdb`, `pem`, `key`, `dll`, `asax`,
-  `web.config`, `appsettings`, `secret`, `backup`, …). They get a `[SENSITIVE]`
-  marker, and when they are actually served (HTTP 200) an alert is raised and
-  the URL is listed under **Sensitive findings**. Unresolved findings with
-  sensitive 8.3 extensions (for example `.CON`, `.BAK`) are still marked
-  `[SENSITIVE]`.
+  `web.config`, `appsettings`, `secret`, `backup`, …). The `finding` event
+  carries `sensitive: true` and `sensitive_reason`, plus `accessible` and
+  `http_status` for resolved files. When a sensitive file is actually served
+  (HTTP 200) an `alert` event with `kind: "sensitive"` is emitted. Unresolved
+  findings with sensitive 8.3 extensions (for example `.CON`, `.BAK`) are also
+  marked `sensitive: true`.
 - **Interesting responses** — response contents that leak useful information:
   exposed connection strings, ASP.NET `machineKey`, configuration file content,
   ASP.NET stack traces, database error messages (`SQLSTATE`, `ORA-`, OLE DB),
   directory listings, private key material, and the IIS `X-SourceFiles` header.
+  These are emitted as `alert` events with `kind: "interesting"`.
+- The JSON `summary` includes `skipped`, `sensitive` and `alerts` counters.
 
-Alerts are printed immediately (red for sensitive, yellow for interesting) and
-emitted as `alert` events in JSON mode. Use `-q` to keep the output limited to
-findings and alerts.
+In JSON mode `-q` limits the stream to `finding` and `alert` events.
 
 ## JSON output
 
@@ -593,7 +583,8 @@ enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
-sensitive/interesting response alerts, skipped non-vulnerable targets, Tor/SOCKS5
+response analysis (sensitive/interesting findings and alerts in JSON), skipped
+non-vulnerable targets, clean human output, Tor/SOCKS5
 routing, HTTP→HTTPS redirect following and canonical-redirect rejection,
 character-set fallback, directory summaries, JSON/quiet/output-file behavior
 and CLI error handling.

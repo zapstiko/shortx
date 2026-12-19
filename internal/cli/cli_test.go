@@ -399,12 +399,8 @@ func TestCLIHumanScan(t *testing.T) {
 		"/administrator/backupfiles/DATABA?~1.BAK?",
 		"database_backup.bak",
 		"Finished in",
-		"targets=1 vulnerable=1 skipped=0 findings=12 (files=10 dirs=2 resolved=12)",
-		"sensitive=4 alerts=4",
+		"targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=",
 		"errors=0",
-		"[SENSITIVE]",
-		"[!] Sensitive " + base + "/web.config",
-		"Sensitive findings (4):",
 		base + "/administrator/secret.config",
 		base + "/administrator/backupfiles/database_backup.bak",
 		base + "/global.asax",
@@ -420,12 +416,16 @@ func TestCLIHumanScan(t *testing.T) {
 	if got := strings.Count(out, "  [DIR]  "); got != 2 {
 		t.Errorf("DIR finding lines = %d, want 2", got)
 	}
-	if got := len(alertLines(out)); got != 4 {
-		t.Errorf("alert lines = %d, want 4:\n%s", got, out)
+	// Human output keeps the clean v1.1.0 format: no inline alerts, no
+	// [SENSITIVE] markers, no sensitive-findings block and no extra summary
+	// counters.
+	if got := len(alertLines(out)); got != 0 {
+		t.Errorf("alert lines = %d, want 0 in human output:\n%s", got, out)
 	}
-	// The 4 sensitive finding lines carry the [SENSITIVE] marker.
-	if got := strings.Count(out, "[SENSITIVE]"); got != 4 {
-		t.Errorf("finding lines with [SENSITIVE] marker = %d, want 4:\n%s", got, out)
+	for _, unwanted := range []string{"[SENSITIVE]", "[!] Sensitive", "[!] Interesting", "Sensitive findings", "sensitive=", "alerts=", "skipped="} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("human output should not contain %q:\n%s", unwanted, out)
+		}
 	}
 }
 
@@ -434,14 +434,14 @@ func TestCLIFullURLDefault(t *testing.T) {
 	wl := writeExtraWordlist(t)
 
 	// Full URLs are shown by default, without -F/--full-url. Quiet mode prints
-	// only findings and their alerts.
+	// only findings (alerts stay in JSON mode).
 	code, out, errOut := runCLI(base, "-w", wl, "-q", "--no-color")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
 	fl, al := findingLines(out), alertLines(out)
-	if len(fl) != 12 || len(al) != 4 || len(nonEmptyLines(out)) != 16 {
-		t.Fatalf("quiet output = %d finding lines, %d alert lines, %d total; want 12/4/16:\n%s", len(fl), len(al), len(nonEmptyLines(out)), out)
+	if len(fl) != 12 || len(al) != 0 || len(nonEmptyLines(out)) != 12 {
+		t.Fatalf("quiet output = %d finding lines, %d alert lines, %d total; want 12/0/12:\n%s", len(fl), len(al), len(nonEmptyLines(out)), out)
 	}
 	for _, ln := range fl {
 		if !strings.Contains(ln, "  ->  "+base+"/") {
@@ -454,16 +454,13 @@ func TestCLIFullURLDefault(t *testing.T) {
 		"->  " + base + "/default.aspx",
 		"->  " + base + "/administrator/backupfiles/",
 		"->  " + base + "/administrator/backupfiles/database_backup.bak",
-		"[" + "SENSITIVE]",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("default output missing %q:\n%s", want, out)
 		}
 	}
-	for _, ln := range al {
-		if !strings.Contains(ln, base+"/") || !strings.Contains(ln, "accessible (HTTP 200)") {
-			t.Errorf("alert line should carry the full URL and reason: %q", ln)
-		}
+	if strings.Contains(out, "[SENSITIVE]") || strings.Contains(out, "[!] Sensitive") {
+		t.Errorf("human output should stay clean (no sensitive markers/alerts):\n%s", out)
 	}
 
 	// -F/--full-url is still accepted (compatibility) and behaves the same.
@@ -481,15 +478,14 @@ func TestCLIFullURLDefault(t *testing.T) {
 		}
 	}
 
-	// --no-full-url restores bare resolved names on finding lines; alert lines
-	// always keep their full URLs.
+	// --no-full-url restores bare resolved names on finding lines.
 	code, out, _ = runCLI(base, "-w", wl, "-q", "--no-full-url", "--no-color")
 	if code != 0 {
 		t.Fatalf("--no-full-url: exit code = %d", code)
 	}
 	fl, al = findingLines(out), alertLines(out)
-	if len(fl) != 12 || len(al) != 4 {
-		t.Fatalf("--no-full-url: %d finding lines, %d alert lines; want 12/4", len(fl), len(al))
+	if len(fl) != 12 || len(al) != 0 {
+		t.Fatalf("--no-full-url: %d finding lines, %d alert lines; want 12/0", len(fl), len(al))
 	}
 	for _, ln := range fl {
 		if strings.Contains(ln, "http://") {
@@ -717,7 +713,7 @@ func TestCLIPatchedTarget(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	for _, want := range []string{"[-] Ignoring target", "targets=1 vulnerable=0 skipped=1 findings=0"} {
+	for _, want := range []string{"[-] Ignoring target", "targets=1 vulnerable=0 findings=0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -739,8 +735,8 @@ func TestCLITargetFile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 4 {
-		t.Errorf("findings/alerts from @file target = %d/%d, want 12/4:\n%s", len(fl), len(al), out)
+	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 0 {
+		t.Errorf("findings/alerts from @file target = %d/%d, want 12/0:\n%s", len(fl), len(al), out)
 	}
 }
 
@@ -973,7 +969,7 @@ func TestCLIUnreachable(t *testing.T) {
 	if !strings.Contains(out, "unreachable") {
 		t.Errorf("output missing unreachable notice:\n%s", out)
 	}
-	if !strings.Contains(out, "vulnerable=0 skipped=0 findings=0") {
+	if !strings.Contains(out, "vulnerable=0 findings=0") {
 		t.Errorf("output missing summary:\n%s", out)
 	}
 }
@@ -1170,15 +1166,14 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 		"[+] Vulnerable",
 		"method=OPTIONS",
 		"match=200 nomatch=404",
-		"skipped=0",
-		"findings=12 (files=10 dirs=2 resolved=11)",
+		"targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=11) requests=",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 4 {
-		t.Errorf("findings/alerts = %d/%d, want 12/4 after following the HTTPS redirect:\n%s", len(fl), len(al), out)
+	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 0 {
+		t.Errorf("findings/alerts = %d/%d, want 12/0 after following the HTTPS redirect:\n%s", len(fl), len(al), out)
 	}
 	if !strings.Contains(out, target.URL+"/web.config") {
 		t.Errorf("expected findings on the upgraded https URL:\n%s", out)

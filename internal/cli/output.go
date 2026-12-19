@@ -95,7 +95,6 @@ type reporter struct {
 	fileW *bufio.Writer
 
 	lastTargetReachable bool
-	sensitiveAlerts     []scanner.Alert
 	closed              bool
 }
 
@@ -460,10 +459,6 @@ func (r *reporter) onFinding(f scanner.Finding) {
 		b.add("  ")
 		b.paint(ansiBGreen+";1", disp)
 	}
-	if f.Sensitive {
-		b.add("  ")
-		b.paint(ansiYell+";1", "[SENSITIVE]")
-	}
 	col, plain := b.line()
 	r.line(true, col, plain)
 }
@@ -479,34 +474,12 @@ func (r *reporter) onDirDone(d scanner.DirSummary) {
 	r.line(false, r.st.paint(ansiGrey, line), line)
 }
 
-// onAlert reports interesting/sensitive response observations; sensitive
-// alerts are remembered for the final summary list.
+// onAlert emits sensitive/interesting response alerts as JSON events. Human
+// output keeps the clean finding-only format, so alerts are not printed there.
 func (r *reporter) onAlert(a scanner.Alert) {
 	if r.json {
 		r.emitJSON(true, evAlert{Type: "alert", Alert: a})
-		return
 	}
-	if a.Kind == scanner.AlertSensitive {
-		r.mu.Lock()
-		r.sensitiveAlerts = append(r.sensitiveAlerts, a)
-		r.mu.Unlock()
-	}
-
-	code := ansiYell + ";1"
-	label := "Interesting"
-	if a.Kind == scanner.AlertSensitive {
-		code = ansiRed + ";1"
-		label = "Sensitive"
-	}
-	var b dual
-	b.st = r.st
-	b.paint(code, "[!] "+label)
-	b.add(" ")
-	b.paint(ansiBold, a.URL)
-	b.add("  ")
-	b.paint(ansiYell, "— "+a.Reason)
-	col, plain := b.line()
-	r.line(true, col, plain)
 }
 
 func (r *reporter) onLog(l scanner.LogEntry) {
@@ -538,27 +511,14 @@ func (r *reporter) onDone(s scanner.Summary) {
 
 	dur := fmt.Sprintf("%.2fs", float64(s.DurationMs)/1000)
 
-	// List sensitive findings with their full URLs before the summary.
-	r.mu.Lock()
-	sens := append([]scanner.Alert(nil), r.sensitiveAlerts...)
-	r.mu.Unlock()
-	if len(sens) > 0 {
-		r.line(false, "", "")
-		header := fmt.Sprintf("[!] Sensitive findings (%d):", len(sens))
-		r.line(false, r.st.paint(ansiRed+";1", header), header)
-		for _, a := range sens {
-			r.line(false, "    "+r.st.paint(ansiBold, a.URL)+r.st.paint(ansiYell, "  — "+a.Reason), fmt.Sprintf("    %s  — %s", a.URL, a.Reason))
-		}
-	}
-
 	var b dual
 	b.st = r.st
 	b.add("")
 	b.paint(ansiBCyan+";1", "[*]")
 	b.add(" ")
 	b.paint(ansiBold, "Finished")
-	b.add(fmt.Sprintf(" in %s · targets=%d vulnerable=%d skipped=%d findings=%d (files=%d dirs=%d resolved=%d) sensitive=%d alerts=%d requests=%d retries=%d errors=%d",
-		dur, s.Targets, s.Vulnerable, s.Skipped, s.Findings, s.Files, s.Dirs, s.Resolved, s.Sensitive, s.Alerts, s.Requests, s.Retries, s.Errors))
+	b.add(fmt.Sprintf(" in %s · targets=%d vulnerable=%d findings=%d (files=%d dirs=%d resolved=%d) requests=%d retries=%d errors=%d",
+		dur, s.Targets, s.Vulnerable, s.Findings, s.Files, s.Dirs, s.Resolved, s.Requests, s.Retries, s.Errors))
 
 	r.line(false, "", "")
 	col, pl := b.line()
