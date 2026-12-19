@@ -10,13 +10,6 @@ import (
 //go:embed wordlist.txt
 var builtinWordlist string
 
-// wordlist_iis.txt is an extended built-in wordlist of common IIS paths and
-// filenames. It is loaded after the curated list so that curated candidates
-// keep priority during resolution.
-//
-//go:embed wordlist_iis.txt
-var iisWordlist string
-
 // wordCandidate is a long filename that produces an 8.3 short name.
 type wordCandidate struct {
 	Name     string // long filename, e.g. "web.config"
@@ -39,7 +32,6 @@ func loadWordIndex(extraPaths []string, includeBuiltin bool) (*wordIndex, error)
 	}
 	if includeBuiltin {
 		idx.addText(builtinWordlist)
-		idx.addText(iisWordlist)
 	}
 	for _, p := range extraPaths {
 		data, err := os.ReadFile(p)

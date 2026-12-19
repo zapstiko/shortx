@@ -41,7 +41,7 @@ are statically linked (`CGO_ENABLED=0`).
 - **Directory recursion** — classifies findings as files or directories and
   recursively scans discovered directories (configurable depth).
 - **Long-name resolution** — maps short names back to full filenames using
-  built-in wordlists (24,000+ usable candidates covering common IIS / ASP.NET
+  built-in wordlist (24,000+ usable candidates covering common IIS / ASP.NET
   files, directories, backups and admin paths), extra custom wordlists, and an
   existence oracle (`_` HTTP method `405` check, or status-code comparison).
 - **Multiple targets** — pass URLs as arguments, with `-u/--url` or
@@ -348,14 +348,14 @@ short flags (`-c50`, `-wlist.txt`) or separated with `=` for long flags
 
 ## Wordlists and long-name resolution
 
-ShortX embeds two wordlists:
+The embedded wordlist (`internal/scanner/wordlist.txt`) has two sections:
 
 - a curated list of common IIS / ASP.NET files, directories, backups and admin
   paths (`web.config`, `global.asax`, `default.aspx`, `iisstart.html`,
   `appsettings.json`, `aspnet_client`, `administrator`, …; 330+ usable
-  candidates), tried first;
+  candidates), placed first so those candidates are tried first;
 - an extended list of common IIS paths and filenames (73k lines → about 24,000
-  usable candidates after normalization and 8.3 filtering), tried next.
+  usable candidates after normalization and 8.3 filtering).
 
 Candidates that already fit in 8.3 format are skipped automatically because
 Windows never generates tilde aliases for them, and entries are de-duplicated
@@ -374,7 +374,7 @@ backup_database_2024.sql
 Paths are reduced to their last element (trailing slashes are ignored), query
 strings and trailing dots are stripped, and names with invalid Windows
 characters or non-ASCII characters are ignored. Custom entries are appended
-after the built-in lists; use `--no-builtin-wordlist` to rely only on your
+after the built-in wordlist; use `--no-builtin-wordlist` to rely only on your
 list, or `-r none` to skip resolution entirely.
 
 Resolution caveats:
@@ -473,8 +473,7 @@ Project layout:
 main.go                     entry point
 internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
-internal/scanner/wordlist.txt  embedded curated candidate long names
-internal/scanner/wordlist_iis.txt  embedded extended IIS wordlist
+internal/scanner/wordlist.txt  embedded built-in wordlist (curated + extended)
 internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
