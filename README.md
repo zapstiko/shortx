@@ -462,4 +462,4 @@ affiliated with the projects above.
 
 ## License
 
-[MIT](LICENSE) © 2026 Abu Raihan Biswas (zapstiko)
+[MIT](LICENSE) © zapstiko
