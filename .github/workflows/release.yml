@@ -25,7 +25,21 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Check whether this tag publishes a GitHub release
+        id: version
+        run: |
+          set -euo pipefail
+          VER="$(sed -n 's/^[[:space:]]*Version = "\([^"]*\)".*/\1/p' internal/version/version.go | head -1)"
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$TAG" = "$VER" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Tag ${GITHUB_REF_NAME} differs from internal version ${VER}: skipping GitHub release (module-only tag for go install resolution)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Build release archives
+        if: steps.version.outputs.publish == 'true'
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
@@ -51,6 +65,7 @@ jobs:
           ls -la dist
 
       - name: Create GitHub release
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
