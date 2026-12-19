@@ -64,6 +64,12 @@ are statically linked (`CGO_ENABLED=0`).
 Download the latest archive for your OS/architecture from the
 [Releases](https://github.com/zapstiko/shortx/releases) page.
 
+### With Go
+
+```bash
+go install github.com/zapstiko/shortx@latest
+```
+
 ### From source
 
 ```bash
