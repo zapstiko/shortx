@@ -44,7 +44,7 @@ func TestParseArgs(t *testing.T) {
 	c := defaultConfig()
 	pos, err := parseArgs([]string{
 		"-kn", "-c7", "--timeout=30", "-H", "A: 1", "--header=B: 2",
-		"-w", "a.txt", "-w=b.txt", "--suffix=", "--json", "-vv",
+		"-w", "a.txt", "-w=b.txt", "--suffix=", "--json", "-vv", "-d",
 		"--", "-not-a-flag", "http://example.com/",
 	}, flagDefs(&c))
 	if err != nil {
@@ -53,7 +53,7 @@ func TestParseArgs(t *testing.T) {
 	if len(pos) != 2 || pos[0] != "-not-a-flag" || pos[1] != "http://example.com/" {
 		t.Errorf("positional = %v", pos)
 	}
-	if !c.insecure || !c.noRecurse {
+	if !c.insecure || !c.noRecurse || !c.detectOnly {
 		t.Errorf("grouped bool flags not applied: %+v", c)
 	}
 	if c.concurrency != 7 || c.timeout != 30 {
@@ -77,10 +77,10 @@ func TestParseArgs(t *testing.T) {
 
 	// Explicit boolean values.
 	c2 := defaultConfig()
-	if _, err := parseArgs([]string{"--insecure=false", "--json=1", "--suffix", "/"}, flagDefs(&c2)); err != nil {
+	if _, err := parseArgs([]string{"--insecure=false", "--json=1", "--detect-only=true", "--suffix", "/"}, flagDefs(&c2)); err != nil {
 		t.Fatalf("parseArgs bools: %v", err)
 	}
-	if c2.insecure || !c2.jsonOut || c2.suffix == nil || *c2.suffix != "/" {
+	if c2.insecure || !c2.jsonOut || !c2.detectOnly || c2.suffix == nil || *c2.suffix != "/" {
 		t.Errorf("unexpected parse result: %+v", c2)
 	}
 }
@@ -104,52 +104,56 @@ func TestParseArgsErrors(t *testing.T) {
 }
 
 func TestCLIHelpAndVersion(t *testing.T) {
-	code, out, _ := runCLI("version")
-	if code != 0 || strings.TrimSpace(out) != version.String() {
-		t.Errorf("version: code=%d out=%q", code, out)
+	for _, args := range [][]string{{"version"}, {"--version"}, {"-V"}} {
+		code, out, _ := runCLI(args...)
+		if code != 0 || strings.TrimSpace(out) != version.String() {
+			t.Errorf("%v: code=%d out=%q", args, code, out)
+		}
 	}
 
-	code, out, _ = runCLI("--version")
-	if code != 0 || strings.TrimSpace(out) != version.String() {
-		t.Errorf("--version: code=%d out=%q", code, out)
+	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"help", "anything"}} {
+		code, out, _ := runCLI(args...)
+		if code != 0 || !strings.Contains(out, "USAGE") || !strings.Contains(out, "DETECTION AND ENUMERATION") ||
+			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") {
+			t.Errorf("%v: code=%d", args, code)
+		}
+		if strings.Contains(out, "COMMANDS") {
+			t.Errorf("%v: help should not advertise subcommands:\n%s", args, out)
+		}
 	}
 
-	code, out, _ = runCLI("help")
-	if code != 0 || !strings.Contains(out, "USAGE") || !strings.Contains(out, "COMMANDS") {
-		t.Errorf("help: code=%d out=%q", code, out)
+	code, out, _ := runCLI("--no-color", "-v", "-h")
+	if code != 0 || !strings.Contains(out, "EXAMPLES") {
+		t.Errorf("-h after flags: code=%d out=%q", code, out)
 	}
 
-	code, out, _ = runCLI("help", "scan")
-	if code != 0 || !strings.Contains(out, "TARGETS AND HTTP") || !strings.Contains(out, "--autocomplete") {
-		t.Errorf("help scan: code=%d", code)
-	}
-
-	code, out, _ = runCLI("scan", "-h")
-	if code != 0 || !strings.Contains(out, "DETECTION AND ENUMERATION") {
-		t.Errorf("scan -h: code=%d", code)
-	}
-
-	code, out, _ = runCLI("detect", "--help")
-	if code != 0 || !strings.Contains(out, "shortx detect") {
-		t.Errorf("detect --help: code=%d", code)
-	}
-
-	code, _, errOut := runCLI("help", "bogus")
-	if code != 2 || !strings.Contains(errOut, "unknown command") {
-		t.Errorf("help bogus: code=%d stderr=%q", code, errOut)
-	}
-
-	code, _, errOut = runCLI()
+	code, _, errOut := runCLI()
 	if code != 2 || !strings.Contains(errOut, "USAGE") {
 		t.Errorf("no args: code=%d stderr=%q", code, errOut)
 	}
 }
 
-func TestCLIScanHuman(t *testing.T) {
+func TestCLIRemovedSubcommands(t *testing.T) {
+	_, base := startMock(t, false)
+	for _, sub := range []string{"scan", "detect", "check"} {
+		code, out, errOut := runCLI(sub, base)
+		if code != 2 {
+			t.Errorf("%s: exit code = %d, want 2", sub, code)
+		}
+		if !strings.Contains(errOut, "subcommand has been removed") {
+			t.Errorf("%s: stderr = %q, want removal notice", sub, errOut)
+		}
+		if out != "" {
+			t.Errorf("%s: unexpected stdout %q", sub, out)
+		}
+	}
+}
+
+func TestCLIHumanScan(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 
-	code, out, errOut := runCLI("scan", base, "-w", wl, "--no-color", "-c", "8")
+	code, out, errOut := runCLI(base, "-w", wl, "--no-color", "-c", "8")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
@@ -195,11 +199,11 @@ func TestCLIScanHuman(t *testing.T) {
 	}
 }
 
-func TestCLIScanFullURLFlag(t *testing.T) {
+func TestCLIFullURLFlag(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 
-	code, out, _ := runCLI(base, "-w", wl, "-q", "-F")
+	code, out, _ := runCLI(base, "-w", wl, "-qF")
 	if code != 0 {
 		t.Fatalf("exit code = %d", code)
 	}
@@ -220,12 +224,12 @@ func TestCLIScanFullURLFlag(t *testing.T) {
 	}
 }
 
-func TestCLIScanJSON(t *testing.T) {
+func TestCLIJSON(t *testing.T) {
 	mock, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 	target := base + "/"
 
-	code, out, errOut := runCLI("scan", base, "-w", wl, "--json")
+	code, out, errOut := runCLI(base, "-w", wl, "--json")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
@@ -323,7 +327,7 @@ func TestCLIJSONQuietOutputFile(t *testing.T) {
 	wl := writeExtraWordlist(t)
 	outFile := filepath.Join(t.TempDir(), "results.ndjson")
 
-	code, out, errOut := runCLI("scan", base, "-w", wl, "--json", "-q", "-o", outFile)
+	code, out, errOut := runCLI(base, "-w", wl, "--json", "-q", "-o", outFile)
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
@@ -353,7 +357,7 @@ func TestCLIHumanOutputFile(t *testing.T) {
 	wl := writeExtraWordlist(t)
 	outFile := filepath.Join(t.TempDir(), "results.txt")
 
-	code, out, _ := runCLI("scan", base, "-w", wl, "--no-color", "-o", outFile)
+	code, out, _ := runCLI(base, "-w", wl, "--no-color", "-o", outFile)
 	if code != 0 {
 		t.Fatalf("exit code = %d", code)
 	}
@@ -366,27 +370,29 @@ func TestCLIHumanOutputFile(t *testing.T) {
 	}
 }
 
-func TestCLIDetectCommand(t *testing.T) {
+func TestCLIDetectOnlyFlag(t *testing.T) {
 	_, base := startMock(t, false)
 
-	code, out, _ := runCLI("detect", base, "--no-color")
-	if code != 0 {
-		t.Fatalf("exit code = %d", code)
-	}
-	for _, want := range []string{"[+] Vulnerable", "method=OPTIONS", "findings=0", "vulnerable=1"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("detect output missing %q:\n%s", want, out)
+	for _, flag := range []string{"-d", "--detect-only"} {
+		code, out, errOut := runCLI(base, flag, "--no-color")
+		if code != 0 {
+			t.Fatalf("%s: exit code = %d, stderr=%q", flag, code, errOut)
 		}
-	}
-	if strings.Contains(out, "[FILE]") || strings.Contains(out, "[DIR]") {
-		t.Errorf("detect command must not enumerate findings:\n%s", out)
+		for _, want := range []string{"[+] Vulnerable", "method=OPTIONS", "findings=0", "vulnerable=1"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: output missing %q:\n%s", flag, want, out)
+			}
+		}
+		if strings.Contains(out, "[FILE]") || strings.Contains(out, "[DIR]") {
+			t.Errorf("%s: detect-only must not enumerate findings:\n%s", flag, out)
+		}
 	}
 }
 
 func TestCLIPatchedTarget(t *testing.T) {
 	_, base := startMock(t, true)
 
-	code, out, errOut := runCLI("scan", base, "--no-color", "-w", writeExtraWordlist(t))
+	code, out, errOut := runCLI(base, "--no-color", "-w", writeExtraWordlist(t))
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
@@ -422,7 +428,7 @@ func TestCLIMultipleURLsViaFlag(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 
-	code, out, _ := runCLI("scan", "-u", patched, "-u", base, "-w", wl, "--json")
+	code, out, _ := runCLI("-u", patched, "-u", base, "-w", wl, "--json")
 	if code != 0 {
 		t.Fatalf("exit code = %d", code)
 	}
@@ -445,7 +451,7 @@ func TestCLIUnreachable(t *testing.T) {
 	target := srv.URL
 	srv.Close()
 
-	code, out, errOut := runCLI("scan", target, "--no-color", "-t", "1", "--retries", "0")
+	code, out, errOut := runCLI(target, "--no-color", "-t", "1", "--retries", "0")
 	if code != 1 {
 		t.Fatalf("exit code = %d, want 1; stderr=%q", code, errOut)
 	}
@@ -462,19 +468,19 @@ func TestCLIUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"scan"}, "no target URLs provided"},
-		{[]string{"scan", "--bogus"}, "unknown flag"},
-		{[]string{"scan", "http://example.com/", "--format", "xml"}, "invalid --format"},
-		{[]string{"scan", "http://example.com/", "-c", "0"}, "--concurrency"},
-		{[]string{"scan", "http://example.com/", "-t", "0"}, "--timeout"},
-		{[]string{"scan", "http://example.com/", "--retries", "99"}, "--retries"},
-		{[]string{"scan", "http://example.com/", "-p", "5"}, "--patience"},
-		{[]string{"scan", "http://example.com/", "-a", "weird"}, "invalid --autocomplete"},
-		{[]string{"scan", "http://example.com/", "--depth", "99"}, "--depth"},
-		{[]string{"scan", "http://example.com/", "--chars", ".*?"}, "invalid --chars"},
-		{[]string{"scan", "http://example.com/", "--auth", "nocolon"}, "invalid basic auth"},
-		{[]string{"scan", "@" + filepath.Join(t.TempDir(), "missing.txt")}, "read target list"},
-		{[]string{"scan", "http://example.com/", "-w", "/no/such/wordlist.txt"}, "read wordlist"},
+		{[]string{"--no-color"}, "no target URLs provided"},
+		{[]string{"--bogus"}, "unknown flag"},
+		{[]string{"http://example.com/", "--format", "xml"}, "invalid --format"},
+		{[]string{"http://example.com/", "-c", "0"}, "--concurrency"},
+		{[]string{"http://example.com/", "-t", "0"}, "--timeout"},
+		{[]string{"http://example.com/", "--retries", "99"}, "--retries"},
+		{[]string{"http://example.com/", "-p", "5"}, "--patience"},
+		{[]string{"http://example.com/", "-a", "weird"}, "invalid --autocomplete"},
+		{[]string{"http://example.com/", "--depth", "99"}, "--depth"},
+		{[]string{"http://example.com/", "--chars", ".*?"}, "invalid --chars"},
+		{[]string{"http://example.com/", "--auth", "nocolon"}, "invalid basic auth"},
+		{[]string{"@" + filepath.Join(t.TempDir(), "missing.txt")}, "read target list"},
+		{[]string{"http://example.com/", "-w", "/no/such/wordlist.txt"}, "read wordlist"},
 	}
 	for _, tc := range cases {
 		code, _, errOut := runCLI(tc.args...)

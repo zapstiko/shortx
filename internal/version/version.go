@@ -3,10 +3,10 @@ package version
 
 // These values may be overridden at build time via -ldflags, e.g.
 //
-//	go build -ldflags "-X github.com/zapstiko/shortx/internal/version.Version=1.0.1"
+//	go build -ldflags "-X github.com/zapstiko/shortx/internal/version.Version=1.0.2"
 var (
 	// Version is the semantic version of ShortX.
-	Version = "1.0.1"
+	Version = "1.0.2"
 	// Commit is the git commit the binary was built from (optional).
 	Commit = ""
 	// Date is the build date (optional).

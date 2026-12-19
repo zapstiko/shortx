@@ -81,34 +81,34 @@ go build -o shortx .
 
 ```bash
 # Full scan (detect, enumerate, resolve full names, recurse into directories)
-shortx scan http://target.example/
+shortx http://target.example/
 
-# Shorthand: "shortx <url>" is the same as "shortx scan <url>"
+# Scan a sub-application
 shortx https://target.example/app/
 
-# Only check whether a target is vulnerable
-shortx detect https://target.example/
+# Only check whether a target is vulnerable (no enumeration)
+shortx -d https://target.example/
 
 # Authenticated scan with custom headers, cookie and TLS verification disabled
-shortx scan https://target.example/ -k -H "Host: target.example" -b "SESSION=abc123"
+shortx https://target.example/ -k -H "Host: target.example" -b "SESSION=abc123"
 
 # Scan a list of targets and save JSON events
-shortx scan @targets.txt --json -o results.ndjson
+shortx @targets.txt --json -o results.ndjson
 
 # Add your own candidate filenames and print resolved full URLs
-shortx scan https://target.example/ -w custom-names.txt -F
+shortx https://target.example/ -w custom-names.txt -F
 ```
 
 ## Sample output
 
 ```text
-$ shortx scan -w extra.txt http://target.example/
+$ shortx -w extra.txt http://target.example/
   ███████  ██   ██   ██████   ██████   ████████  ██   ██
   ██       ██   ██  ██    ██  ██   ██     ██      ██ ██
   ███████  ███████  ██    ██  ██████      ██       ███
        ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
   ███████  ██   ██   ██████   ██   ██     ██     ██   ██
-  ShortX v1.0.1 · IIS 8.3 short filename enumeration · for authorized testing only
+  ShortX v1.0.2 · IIS 8.3 short filename enumeration · for authorized testing only
 
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0
@@ -199,10 +199,9 @@ Names that already fit in 8.3 format (for example `robots.txt` or
 ## Usage
 
 ```text
-shortx scan   [flags] <url|@file>...
-shortx detect [flags] <url|@file>...
-shortx help [command]
-shortx version
+shortx [flags] <url|@file>...
+shortx --help
+shortx --version
 ```
 
 - Targets may be full URLs or host names (`https://` is assumed when no scheme
@@ -210,8 +209,10 @@ shortx version
   missing.
 - Any argument starting with `@` is treated as a file containing one target
   per line (blank lines and `#` comments are ignored).
-- `detect` accepts the same flags as `scan` but stops after vulnerability
-  detection.
+- Use `-d` / `--detect-only` to stop after vulnerability detection without
+  enumerating short names.
+- `shortx help` and `shortx version` are accepted as convenience aliases for
+  `--help` and `--version`.
 
 ### Target and HTTP flags
 
@@ -232,6 +233,7 @@ shortx version
 
 | Flag | Description |
 | --- | --- |
+| `-d, --detect-only` | Stop after vulnerability detection (no enumeration) |
 | `-p, --patience LEVEL` | `0` = quick probe list, `1` = thorough (more methods and suffixes) |
 | `--method METHOD` | Force the HTTP method used for wildcard probes |
 | `--suffix SUFFIX` | Force the suffix appended to wildcard probes (`--suffix=` forces an empty suffix) |

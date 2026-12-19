@@ -35,6 +35,7 @@ type config struct {
 	extChars     string
 	noRecurse    bool
 	depth        int
+	detectOnly   bool
 	autocomplete string
 	wordlists    []string
 	noBuiltin    bool
@@ -68,63 +69,36 @@ func defaultConfig() config {
 // 130 when interrupted.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		printGeneralHelp(stderr)
+		printHelp(stderr)
 		return 2
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		return runHelp(args[1:], stdout, stderr)
+		printHelp(stdout)
+		return 0
 	case "version", "--version", "-V":
 		fmt.Fprintln(stdout, version.String())
 		return 0
-	case "scan":
-		return runScan("scan", args[1:], stdout, stderr)
-	case "detect", "check":
-		return runScan("detect", args[1:], stdout, stderr)
-	default:
-		// Shorthand: `shortx <url>` (or `shortx -flags <url>`) runs scan.
-		return runScan("scan", args, stdout, stderr)
-	}
-}
-
-func runHelp(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		printGeneralHelp(stdout)
-		return 0
-	}
-	switch args[0] {
-	case "scan":
-		printScanHelp(stdout)
-	case "detect", "check":
-		printDetectHelp(stdout)
-	case "help", "version":
-		printGeneralHelp(stdout)
-	default:
-		fmt.Fprintf(stderr, "error: unknown command %q\n\n", args[0])
-		printGeneralHelp(stderr)
+	case "scan", "detect", "check":
+		fmt.Fprintf(stderr, "error: the %q subcommand has been removed; run `shortx [flags] <url>` directly (see `shortx --help`)\n", args[0])
 		return 2
 	}
-	return 0
+	return run(args, stdout, stderr)
 }
 
-func usageError(stderr io.Writer, cmd, format string, args ...any) int {
-	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintf(stderr, "error: %s\n\nRun `shortx help %s` for usage.\n", msg, cmd)
+func usageError(stderr io.Writer, format string, args ...any) int {
+	fmt.Fprintf(stderr, "error: %s\n\nRun `shortx --help` for usage.\n", fmt.Sprintf(format, args...))
 	return 2
 }
 
-func runScan(cmd string, args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	cfg := defaultConfig()
 	positional, err := parseArgs(args, flagDefs(&cfg))
 	if err != nil {
-		return usageError(stderr, cmd, "%v", err)
+		return usageError(stderr, "%v", err)
 	}
 	if cfg.help {
-		if cmd == "detect" {
-			printDetectHelp(stdout)
-		} else {
-			printScanHelp(stdout)
-		}
+		printHelp(stdout)
 		return 0
 	}
 	if cfg.version {
@@ -137,25 +111,25 @@ func runScan(cmd string, args []string, stdout, stderr io.Writer) int {
 	}
 	cfg.format = strings.ToLower(strings.TrimSpace(cfg.format))
 	if cfg.format != "human" && cfg.format != "json" {
-		return usageError(stderr, cmd, "invalid --format %q (want human or json)", cfg.format)
+		return usageError(stderr, "invalid --format %q (want human or json)", cfg.format)
 	}
 	cfg.autocomplete = strings.ToLower(strings.TrimSpace(cfg.autocomplete))
 	switch cfg.autocomplete {
 	case scanner.AutocompleteAuto, scanner.AutocompleteMethod, scanner.AutocompleteStatus, scanner.AutocompleteNone:
 	default:
-		return usageError(stderr, cmd, "invalid --autocomplete %q (want auto, method, status or none)", cfg.autocomplete)
+		return usageError(stderr, "invalid --autocomplete %q (want auto, method, status or none)", cfg.autocomplete)
 	}
 	switch {
 	case cfg.concurrency < 1 || cfg.concurrency > 500:
-		return usageError(stderr, cmd, "--concurrency must be between 1 and 500")
+		return usageError(stderr, "--concurrency must be between 1 and 500")
 	case cfg.timeout < 1 || cfg.timeout > 3600:
-		return usageError(stderr, cmd, "--timeout must be between 1 and 3600 seconds")
+		return usageError(stderr, "--timeout must be between 1 and 3600 seconds")
 	case cfg.retries < 0 || cfg.retries > 20:
-		return usageError(stderr, cmd, "--retries must be between 0 and 20")
+		return usageError(stderr, "--retries must be between 0 and 20")
 	case cfg.patience < 0 || cfg.patience > 1:
-		return usageError(stderr, cmd, "--patience must be 0 (quick) or 1 (thorough)")
+		return usageError(stderr, "--patience must be 0 (quick) or 1 (thorough)")
 	case cfg.depth < 0 || cfg.depth > 32:
-		return usageError(stderr, cmd, "--depth must be between 0 and 32")
+		return usageError(stderr, "--depth must be between 0 and 32")
 	}
 	if cfg.depth == 0 {
 		cfg.noRecurse = true
@@ -169,7 +143,7 @@ func runScan(cmd string, args []string, stdout, stderr io.Writer) int {
 		if strings.HasPrefix(t, "@") {
 			lines, err := readTargetFile(strings.TrimPrefix(t, "@"))
 			if err != nil {
-				return usageError(stderr, cmd, "%v", err)
+				return usageError(stderr, "%v", err)
 			}
 			targets = append(targets, lines...)
 			continue
@@ -177,7 +151,7 @@ func runScan(cmd string, args []string, stdout, stderr io.Writer) int {
 		targets = append(targets, t)
 	}
 	if len(targets) == 0 {
-		return usageError(stderr, cmd, "no target URLs provided")
+		return usageError(stderr, "no target URLs provided")
 	}
 
 	rep, err := newReporter(outConfig{
@@ -214,13 +188,13 @@ func runScan(cmd string, args []string, stdout, stderr io.Writer) int {
 		Autocomplete:      cfg.autocomplete,
 		Wordlists:         cfg.wordlists,
 		NoBuiltinWordlist: cfg.noBuiltin,
-		DetectOnly:        cmd == "detect",
+		DetectOnly:        cfg.detectOnly,
 	}
 
 	s, err := scanner.New(opts, rep.events())
 	if err != nil {
 		_ = rep.Close()
-		return usageError(stderr, cmd, "%v", err)
+		return usageError(stderr, "%v", err)
 	}
 	defer s.Close()
 
@@ -284,6 +258,7 @@ func flagDefs(c *config) []*flagDef {
 		{long: "concurrency", short: "c", arg: "N", usage: "maximum concurrent HTTP requests", set: intFlag(&c.concurrency)},
 
 		// Detection and enumeration.
+		{long: "detect-only", short: "d", usage: "stop after vulnerability detection (no enumeration)", set: boolFlag(&c.detectOnly)},
 		{long: "patience", short: "p", arg: "LEVEL", usage: "detection thoroughness: 0 = quick, 1 = thorough", set: intFlag(&c.patience)},
 		{long: "method", arg: "METHOD", usage: "force the HTTP method used for wildcard probes", set: stringFlag(&c.method)},
 		{long: "suffix", arg: "SUFFIX", usage: "force the suffix appended to wildcard probes (\"\" is valid)", set: optionalStringFlag(&c.suffix)},
@@ -312,42 +287,14 @@ func flagDefs(c *config) []*flagDef {
 	}
 }
 
-func printGeneralHelp(w io.Writer) {
+func printHelp(w io.Writer) {
 	fmt.Fprintf(w, `%s — IIS 8.3 short filename enumeration
 
 USAGE
-  shortx scan   [flags] <url|@file>...
-  shortx detect [flags] <url|@file>...
-  shortx help [command]
-  shortx version
+  shortx [flags] <url|@file>...
 
-  "shortx <url>" is shorthand for "shortx scan <url>". Targets may be URLs or
-  host names (https:// is assumed when no scheme is given). Arguments starting
-  with @ are files containing one target per line.
-
-COMMANDS
-  scan      Detect the tilde flaw, enumerate 8.3 short names, resolve long names
-  detect    Only check whether targets expose 8.3 short names
-  help      Show help for a command
-  version   Print version information
-
-EXAMPLES
-  shortx scan https://example.com/
-  shortx scan -H "Cookie: session=abc" -k https://example.com/app/
-  shortx scan @targets.txt --format json -o results.ndjson
-  shortx detect https://example.com/
-
-Run 'shortx help scan' for all scan options.
-
-ShortX is intended for authorized security testing only.
-`, version.String())
-}
-
-func printScanHelp(w io.Writer) {
-	fmt.Fprintf(w, `%s — detect and enumerate IIS 8.3 short names
-
-USAGE
-  shortx scan [flags] <url|@file>...
+  Targets may be URLs or host names (https:// is assumed when no scheme is
+  given). Arguments starting with @ are files containing one target per line.
 
 TARGETS AND HTTP
   -u, --url URL               target URL (repeatable; positional arguments also accepted)
@@ -362,6 +309,7 @@ TARGETS AND HTTP
   -c, --concurrency N         maximum concurrent HTTP requests (default %d)
 
 DETECTION AND ENUMERATION
+  -d, --detect-only           stop after vulnerability detection (no enumeration)
   -p, --patience LEVEL        detection thoroughness: 0 = quick, 1 = thorough (default 0)
       --method METHOD         force the HTTP method used for wildcard probes
       --suffix SUFFIX         force the suffix appended to wildcard probes ("" is valid)
@@ -389,23 +337,16 @@ MISC
   -V, --version               print version and exit
   -h, --help                  show this help and exit
 
+EXAMPLES
+  shortx https://example.com/
+  shortx -H "Cookie: session=abc" -k https://example.com/app/
+  shortx @targets.txt --json -o results.ndjson
+  shortx -d https://example.com/
+
+Exit status is 0 when the scan completed, 1 on runtime failure (for example no
+reachable targets) and 2 on usage errors.
+
 ShortX is intended for authorized security testing only.
 `, version.String(), int(scanner.DefaultTimeout/time.Second), scanner.DefaultRetries, scanner.DefaultConcurrency,
 		scanner.DefaultChars, scanner.DefaultMaxDepth)
-}
-
-func printDetectHelp(w io.Writer) {
-	fmt.Fprintf(w, `%s — check whether targets expose IIS 8.3 short names
-
-USAGE
-  shortx detect [flags] <url|@file>...
-
-The detect command accepts the same flags as scan (see 'shortx help scan') but
-stops after vulnerability detection: no short names are enumerated.
-
-Exit status is 0 when the scan completed (vulnerable or not), 1 on runtime
-failure (for example no reachable targets) and 2 on usage errors.
-
-ShortX is intended for authorized security testing only.
-`, version.String())
 }
