@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -1147,6 +1148,66 @@ func TestCLITorFlags(t *testing.T) {
 	code, out, errOut = runCLI(base, "--tor", "--tor-proxy", "127.0.0.1:1", "-t", "1", "--retries", "0", "--no-color")
 	if code != 1 || !strings.Contains(out, "SOCKS5/Tor proxy") {
 		t.Errorf("dead tor proxy: code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func TestCLIFollowsHTTPSRedirect(t *testing.T) {
+	target := httptest.NewUnstartedServer(iismock.New(false))
+	target.StartTLS()
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.RequestURI(), http.StatusMovedPermanently)
+	}))
+	defer redirector.Close()
+
+	code, out, errOut := runCLI(redirector.URL, "-k", "--no-color")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
+	}
+	for _, want := range []string{
+		"[*] Target   " + redirector.URL + "/",
+		"[i] Target redirects to " + target.URL + "/ — scanning it instead",
+		"[+] Vulnerable",
+		"method=OPTIONS",
+		"match=200 nomatch=404",
+		"skipped=0",
+		"findings=12 (files=10 dirs=2 resolved=11)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 4 {
+		t.Errorf("findings/alerts = %d/%d, want 12/4 after following the HTTPS redirect:\n%s", len(fl), len(al), out)
+	}
+	if !strings.Contains(out, target.URL+"/web.config") {
+		t.Errorf("expected findings on the upgraded https URL:\n%s", out)
+	}
+}
+
+func TestReporterDirDoneNotice(t *testing.T) {
+	var buf bytes.Buffer
+	r, err := newReporter(outConfig{stdout: &buf, format: "human"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.onDirDone(scanner.DirSummary{Target: "x", URL: "x", Dir: "/", Findings: 0})
+	r.onDirDone(scanner.DirSummary{Target: "x", URL: "x", Dir: "/admin/", Findings: 3, Dirs: 1})
+	_ = r.Close()
+	out := buf.String()
+	if !strings.Contains(out, "[-] No directories or files found in / (server may be filtered or unstable)") {
+		t.Errorf("missing no-findings notice: %q", out)
+	}
+	if strings.Contains(out, "/admin/") {
+		t.Errorf("directory with findings should not get a notice: %q", out)
+	}
+
+	var jbuf bytes.Buffer
+	jr, _ := newReporter(outConfig{stdout: &jbuf, format: "json"})
+	jr.onDirDone(scanner.DirSummary{Dir: "/"})
+	_ = jr.Close()
+	if jbuf.Len() != 0 {
+		t.Errorf("JSON mode should not emit anything for OnDirDone, got %q", jbuf.String())
 	}
 }
 

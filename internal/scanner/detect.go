@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -137,9 +138,15 @@ func (s *Scanner) probeCombo(ctx context.Context, dirURL, method, suffix string)
 	neg := 0
 	for i := 0; i < 2; i++ {
 		n := 5 + rand.Intn(5)
-		res, err := s.client.do(ctx, method, fmt.Sprintf("%s*%d*%s", dirURL, n, suffix))
+		probeURL := fmt.Sprintf("%s*%d*%s", dirURL, n, suffix)
+		res, err := s.client.do(ctx, method, probeURL)
 		if err != nil {
 			return nil, false, err
+		}
+		if isCanonicalRedirect(res, probeURL) {
+			// Plain http->https or trailing-slash redirects say nothing about
+			// 8.3 names; skip this combination.
+			return nil, false, nil
 		}
 		if i > 0 && res.Status != neg {
 			return nil, false, nil // unstable response, skip this combination
@@ -150,18 +157,20 @@ func (s *Scanner) probeCombo(ctx context.Context, dirURL, method, suffix string)
 	var tildes []string
 	pos := 0
 	for i := 1; i <= 4; i++ {
-		res, err := s.client.do(ctx, method, fmt.Sprintf("%s*~%d*%s", dirURL, i, suffix))
+		probeURL := fmt.Sprintf("%s*~%d*%s", dirURL, i, suffix)
+		res, err := s.client.do(ctx, method, probeURL)
 		if err != nil {
 			return nil, false, err
 		}
-		if res.Status == neg {
+		if res.Status == neg || isCanonicalRedirect(res, probeURL) {
 			continue
 		}
-		res0, err := s.client.do(ctx, method, fmt.Sprintf("%s*~0*%s", dirURL, suffix))
+		zeroURL := fmt.Sprintf("%s*~0*%s", dirURL, suffix)
+		res0, err := s.client.do(ctx, method, zeroURL)
 		if err != nil {
 			return nil, false, err
 		}
-		if res0.Status == res.Status {
+		if res0.Status == res.Status || isCanonicalRedirect(res0, zeroURL) {
 			continue // every tilde behaves the same: not a real 8.3 signal
 		}
 		tildes = append(tildes, fmt.Sprintf("~%d", i))
@@ -246,4 +255,36 @@ func (s *Scanner) buildCharsets(ctx context.Context, dirURL string, det *Detecti
 		extChars[tilde] = extBuf[tilde].String()
 	}
 	return fileChars, extChars
+}
+
+// isCanonicalRedirect reports whether res is a redirect that merely upgrades
+// the scheme (http -> https) or adds a trailing slash while keeping the same
+// path. Such redirects are not evidence of an 8.3 short name match.
+func isCanonicalRedirect(res *httpResult, reqURL string) bool {
+	if !isRedirectStatus(res.Status) || res.Location == "" {
+		return false
+	}
+	base, err := url.Parse(reqURL)
+	if err != nil {
+		return false
+	}
+	ref, err := url.Parse(res.Location)
+	if err != nil {
+		return false
+	}
+	target := base.ResolveReference(ref)
+	if !strings.EqualFold(target.Host, base.Host) {
+		return false
+	}
+	tp := strings.TrimSuffix(target.Path, "/")
+	bp := strings.TrimSuffix(base.Path, "/")
+	// http -> https upgrade for the same path.
+	if base.Scheme == "http" && target.Scheme == "https" && strings.EqualFold(tp, bp) {
+		return true
+	}
+	// Trailing-slash canonicalisation for the same path.
+	if strings.EqualFold(target.Scheme, base.Scheme) && strings.EqualFold(target.Path, base.Path+"/") {
+		return true
+	}
+	return false
 }

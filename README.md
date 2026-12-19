@@ -30,7 +30,10 @@ are statically linked (`CGO_ENABLED=0`).
 - **Automatic vulnerability detection** — finds a working HTTP method and path
   suffix for wildcard probes, verifies that a real 8.3 name is behind a tilde
   (guarding against patched servers), and identifies which tilde numbers
-  (`~1`–`~4`) are in use.
+  (`~1`–`~4`) are in use. Plain `http → https` or trailing-slash redirects are
+  never mistaken for 8.3 matches, and same-path redirects on the fingerprint
+  probe (for example `http://` → `https://` or a canonical host) are followed
+  automatically so the upgraded URL is enumerated.
 - **Adaptive character sets** — discovers which filename and extension
   characters actually exist before brute-forcing, which keeps the request count
   low.
@@ -159,7 +162,7 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.2.0 · IIS 8.3 short filename enumeration
+ShortX v1.3.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
@@ -219,6 +222,14 @@ How to read the results:
   before the summary.
 - `[-] Ignoring target ...` means the target is not IIS-related or not
   vulnerable; it is skipped and counted as `skipped` in the summary.
+- `[i] Target redirects to <url> — scanning it instead` appears when the
+  fingerprint probe was redirected to the same path on another scheme/host
+  (for example `http://` → `https://`); enumeration continues on that URL.
+  `[!] Target redirects to ... — scan that URL instead` is shown for redirects
+  that cannot be followed automatically (for example to `/login`).
+- `[-] No directories or files found in / ...` means the directory tested
+  vulnerable but the enumeration produced no findings — the server may be
+  filtered or unstable; scan requests still ran.
 
 ## How it works
 
@@ -245,7 +256,9 @@ ShortX follows a four-stage process:
 2. **Character set discovery.** With the working method and suffix, ShortX
    asks `/*<c>*~N*` and `/*~N*<c>*` for each candidate character to learn
    which characters occur in filename and extension positions. Only those are
-   tried during enumeration.
+   tried during enumeration. If the probes return nothing although the target
+   tested vulnerable (for example behind a WAF or rate limiting), ShortX falls
+   back to the full configured character set so enumeration still runs.
 
 3. **Enumeration.** For each tilde and character, the filename is grown one
    character at a time using these probes (shown with the suffix `/`; the
@@ -483,7 +496,7 @@ finding and one alert; the summary reflects the sample scan above):
 
 | Event `type` | Fields |
 | --- | --- |
-| `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `error` |
+| `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `redirect_followed`, `error` |
 | `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
 | `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url`, `sensitive`, `sensitive_reason`, `accessible`, `http_status` |
 | `alert` | `target`, `url`, `kind` (`sensitive`/`interesting`), `reason`, `status` |
@@ -499,8 +512,13 @@ scan result. Optional fields with empty values are omitted.
 - **"Not vulnerable" on a real IIS box?** Try `-p 1` (thorough methods and
   suffixes), force a method/suffix (`--method OPTIONS --suffix /`) or retry —
   some servers intermittently diverge on wildcard responses.
-- **HTTP to HTTPS redirects:** if the tool prints a redirect notice, scan the
-  final URL instead.
+- **HTTP to HTTPS redirects:** same-path redirects (for example `http://` →
+  `https://`) are followed automatically on the fingerprint probe and the
+  upgraded URL is scanned (`[i] Target redirects to ... — scanning it
+  instead`). Redirects to other pages (for example `/login`) are reported with
+  `[!] ... scan that URL instead`. Plain redirects are never treated as 8.3
+  matches during detection, which avoids false "Vulnerable" results on
+  HTTP-only front ends.
 - **WAF or rate limiting:** lower concurrency (`-c 5`), keep retries enabled,
   and consider `--patience 1`. Unstable responses are automatically skipped
   during calibration, but an aggressive WAF can still hide results.
@@ -576,7 +594,9 @@ limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
 sensitive/interesting response alerts, skipped non-vulnerable targets, Tor/SOCKS5
-routing, JSON/quiet/output-file behavior and CLI error handling.
+routing, HTTP→HTTPS redirect following and canonical-redirect rejection,
+character-set fallback, directory summaries, JSON/quiet/output-file behavior
+and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe

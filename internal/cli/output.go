@@ -238,6 +238,7 @@ func (r *reporter) events() scanner.Events {
 		OnDetection: r.onDetection,
 		OnFinding:   r.onFinding,
 		OnAlert:     r.onAlert,
+		OnDirDone:   r.onDirDone,
 		OnLog:       r.onLog,
 		OnDone:      r.onDone,
 	}
@@ -304,9 +305,15 @@ func (r *reporter) onTarget(t scanner.TargetInfo) {
 	if t.Redirect != "" {
 		var rd dual
 		rd.st = r.st
-		rd.paint(ansiYell+";1", "[!]")
-		rd.add(" ")
-		rd.paint(ansiYell, "Target redirects to "+t.Redirect+" — scan that URL instead")
+		if t.RedirectFollowed {
+			rd.paint(ansiBCyan+";1", "[i]")
+			rd.add(" ")
+			rd.paint(ansiDim, "Target redirects to "+t.Redirect+" — scanning it instead")
+		} else {
+			rd.paint(ansiYell+";1", "[!]")
+			rd.add(" ")
+			rd.paint(ansiYell, "Target redirects to "+t.Redirect+" — scan that URL instead")
+		}
 		col, plain = rd.line()
 		r.line(false, col, plain)
 	}
@@ -459,6 +466,17 @@ func (r *reporter) onFinding(f scanner.Finding) {
 	}
 	col, plain := b.line()
 	r.line(true, col, plain)
+}
+
+// onDirDone prints a short notice when a directory that tested vulnerable
+// produced no findings, so it is clear enumeration ran (and may have been
+// filtered or unstable) instead of looking skipped.
+func (r *reporter) onDirDone(d scanner.DirSummary) {
+	if r.json || d.Findings > 0 {
+		return
+	}
+	line := fmt.Sprintf("[-] No directories or files found in %s (server may be filtered or unstable)", d.Dir)
+	r.line(false, r.st.paint(ansiGrey, line), line)
 }
 
 // onAlert reports interesting/sensitive response observations; sensitive

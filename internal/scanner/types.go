@@ -229,7 +229,10 @@ type TargetInfo struct {
 	Status    int    `json:"probe_status,omitempty"`
 	Reachable bool   `json:"reachable"`
 	Redirect  string `json:"redirect,omitempty"`
-	Error     string `json:"error,omitempty"`
+	// RedirectFollowed is true when Redirect is the URL actually being scanned
+	// (the fingerprint probe was redirected there and ShortX followed it).
+	RedirectFollowed bool   `json:"redirect_followed,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // Detection holds the calibrated wildcard-probe parameters for one directory.
@@ -317,6 +320,16 @@ type Summary struct {
 	DurationMs int64 `json:"duration_ms"`
 }
 
+// DirSummary reports the outcome of enumerating one directory.
+type DirSummary struct {
+	Target   string `json:"target"`
+	URL      string `json:"url"`
+	Dir      string `json:"dir"`
+	Depth    int    `json:"depth"`
+	Findings int    `json:"findings"`
+	Dirs     int    `json:"dirs"`
+}
+
 // LogEntry is a diagnostic message emitted during a scan.
 type LogEntry struct {
 	Level   string `json:"level"`
@@ -331,6 +344,7 @@ type Events struct {
 	OnDetection func(DetectionInfo)
 	OnFinding   func(Finding)
 	OnAlert     func(Alert)
+	OnDirDone   func(DirSummary)
 	OnLog       func(LogEntry)
 	OnDone      func(Summary)
 }

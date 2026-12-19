@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // dirRef is a discovered directory queued for recursive scanning.
@@ -24,9 +25,10 @@ type dirScan struct {
 	det     *Detection
 	depth   int
 
-	mu   sync.Mutex
-	seen map[string]bool
-	dirs []dirRef
+	mu      sync.Mutex
+	seen    map[string]bool
+	dirs    []dirRef
+	emitted atomic.Int64
 
 	// Long-name resolution state.
 	acMu     sync.Mutex
@@ -269,6 +271,7 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 		d.mu.Unlock()
 	}
 
+	d.emitted.Add(1)
 	d.s.recordFinding(f)
 	if d.s.events.OnFinding != nil {
 		d.s.events.OnFinding(f)

@@ -146,7 +146,29 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Summary {
 // the directory queue (root first, discovered directories afterwards).
 func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 	info := TargetInfo{URL: target}
-	res, err := s.client.do(ctx, "GET", target+".aspx")
+
+	// Fingerprint the target. If the probe is redirected to the same path (for
+	// example http -> https, or a canonical host), follow it for a few hops and
+	// scan the final base URL. Plain redirects must not be mistaken for 8.3
+	// short-name matches by the detection stage.
+	base := target
+	probeURL := base + ".aspx"
+	var res *httpResult
+	var err error
+	followed := false
+	for hop := 0; hop < 3; hop++ {
+		res, err = s.client.do(ctx, "GET", probeURL)
+		if err != nil || !isRedirectStatus(res.Status) {
+			break
+		}
+		next, ok := redirectBase(base, res.Location)
+		if !ok || next == base {
+			break
+		}
+		base = next
+		probeURL = base + ".aspx"
+		followed = true
+	}
 	if err != nil {
 		info.Error = err.Error()
 		if s.events.OnTarget != nil {
@@ -162,10 +184,15 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 	info.Server = strings.Join(res.Header.Values("Server"), ", ")
 	info.ASPNet = res.Header.Get("X-AspNet-Version")
 	info.PoweredBy = res.Header.Get("X-Powered-By")
-	if isRedirectStatus(res.Status) && res.Location != "" {
-		if base, perr := url.Parse(target); perr == nil {
+	if followed {
+		info.Redirect = base
+		info.RedirectFollowed = true
+	} else if isRedirectStatus(res.Status) && res.Location != "" {
+		// A redirect that could not be turned into a scan base: report the
+		// resolved Location so the user can scan it manually.
+		if b, perr := url.Parse(probeURL); perr == nil {
 			if ref, rerr := url.Parse(res.Location); rerr == nil {
-				info.Redirect = base.ResolveReference(ref).String()
+				info.Redirect = b.ResolveReference(ref).String()
 			}
 		}
 	}
@@ -178,8 +205,8 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 	// traces, directory listings, X-SourceFiles headers, ...).
 	if reasons := analyzeResponse(res.Status, res.Header, res.Body, false); len(reasons) > 0 {
 		s.recordAlert(Alert{
-			Target: target,
-			URL:    target + ".aspx",
+			Target: base,
+			URL:    probeURL,
 			Kind:   AlertInteresting,
 			Reason: strings.Join(reasons, "; "),
 			Status: res.Status,
@@ -193,8 +220,8 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 		prefer *Detection
 	}
 
-	queue := []dirTask{{url: target}}
-	visited := map[string]bool{strings.ToLower(target): true}
+	queue := []dirTask{{url: base}}
+	visited := map[string]bool{strings.ToLower(base): true}
 	targetVulnerable := false
 	rootIgnored := false
 
@@ -205,7 +232,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 		task := queue[0]
 		queue = queue[1:]
 
-		di := DetectionInfo{Target: target, URL: task.url, Dir: "/" + task.rel}
+		di := DetectionInfo{Target: base, URL: task.url, Dir: "/" + task.rel}
 		det, derr := s.detect(ctx, task.url, task.prefer)
 		if ctx.Err() != nil {
 			break
@@ -218,6 +245,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 			if ctx.Err() != nil {
 				break
 			}
+			s.applyCharsetFallback(task.url, det)
 			di.Vulnerable = true
 			di.Method = det.Method
 			di.Suffix = det.Suffix
@@ -244,7 +272,7 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 			continue
 		}
 
-		ds := newDirScan(s, target, task.url, task.rel, det, task.depth)
+		ds := newDirScan(s, base, task.url, task.rel, det, task.depth)
 		var wg sync.WaitGroup
 		for _, tilde := range det.Tildes {
 			if ctx.Err() != nil {
@@ -257,6 +285,17 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 			}(tilde)
 		}
 		wg.Wait()
+
+		if s.events.OnDirDone != nil {
+			s.events.OnDirDone(DirSummary{
+				Target:   base,
+				URL:      task.url,
+				Dir:      "/" + task.rel,
+				Depth:    task.depth,
+				Findings: int(ds.emitted.Load()),
+				Dirs:     len(ds.dirs),
+			})
+		}
 
 		if s.opts.NoRecurse || task.depth >= s.opts.MaxDepth {
 			continue
@@ -279,4 +318,74 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 	if rootIgnored && !targetVulnerable {
 		sum.Skipped++
 	}
+}
+
+// applyCharsetFallback replaces empty character sets with the full configured
+// sets. Detection can succeed while the character-set probes are filtered or
+// unstable (for example behind a WAF); without this fallback enumeration would
+// silently do nothing for a target that was reported vulnerable.
+func (s *Scanner) applyCharsetFallback(dirURL string, det *Detection) {
+	for _, tilde := range det.Tildes {
+		fileEmpty := det.FileChars[tilde] == ""
+		extEmpty := det.ExtChars[tilde] == ""
+		if fileEmpty {
+			det.FileChars[tilde] = s.opts.Chars
+			s.logf("warn", "%s: no filename characters discovered for %s; falling back to the full character set", dirURL, tilde)
+		}
+		if extEmpty && fileEmpty {
+			// Only fall back for extensions when the whole character discovery
+			// produced nothing; an empty extension set alone usually just means
+			// there are no files with extensions.
+			det.ExtChars[tilde] = s.opts.ExtChars
+			s.logf("warn", "%s: no extension characters discovered for %s; falling back to the full character set", dirURL, tilde)
+		}
+	}
+}
+
+// redirectBase derives a scan base URL from a fingerprint redirect Location.
+// For example, a probe for http://host/.aspx redirected to https://host/.aspx
+// yields https://host/. It returns false when the redirect does not point to
+// the same base path (e.g. a redirect to /login).
+func redirectBase(base, location string) (string, bool) {
+	if location == "" {
+		return "", false
+	}
+	probe, err := url.Parse(base + ".aspx")
+	if err != nil {
+		return "", false
+	}
+	ref, err := url.Parse(location)
+	if err != nil {
+		return "", false
+	}
+	t := probe.ResolveReference(ref)
+	if t.Host == "" || (t.Scheme != "http" && t.Scheme != "https") {
+		return "", false
+	}
+	basePath := strings.TrimSuffix(probe.Path, ".aspx")
+	if basePath == "" {
+		basePath = "/"
+	}
+	p := t.Path
+	switch {
+	case strings.HasSuffix(strings.ToLower(p), ".aspx"):
+		p = p[:len(p)-len(".aspx")]
+	case p == "" || p == "/":
+		p = "/"
+	case strings.EqualFold(strings.TrimSuffix(p, "/"), strings.TrimSuffix(basePath, "/")):
+		p = basePath
+	default:
+		return "", false
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	next := (&url.URL{Scheme: strings.ToLower(t.Scheme), Host: t.Host, Path: p}).String()
+	if next == base {
+		return "", false
+	}
+	return next, true
 }
