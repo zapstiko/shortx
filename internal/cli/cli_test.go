@@ -416,12 +416,7 @@ func TestCLIHumanScan(t *testing.T) {
 	if got := strings.Count(out, "  [DIR]  "); got != 2 {
 		t.Errorf("DIR finding lines = %d, want 2", got)
 	}
-	// Human output keeps the clean v1.1.0 format: no inline alerts, no
-	// [SENSITIVE] markers, no sensitive-findings block and no extra summary
-	// counters.
-	if got := len(alertLines(out)); got != 0 {
-		t.Errorf("alert lines = %d, want 0 in human output:\n%s", got, out)
-	}
+	// Human output keeps the clean v1.1.0 format: no extra summary counters.
 	for _, unwanted := range []string{"[SENSITIVE]", "[!] Sensitive", "[!] Interesting", "Sensitive findings", "sensitive=", "alerts=", "skipped="} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("human output should not contain %q:\n%s", unwanted, out)
@@ -434,14 +429,14 @@ func TestCLIFullURLDefault(t *testing.T) {
 	wl := writeExtraWordlist(t)
 
 	// Full URLs are shown by default, without -F/--full-url. Quiet mode prints
-	// only findings (alerts stay in JSON mode).
+	// only findings.
 	code, out, errOut := runCLI(base, "-w", wl, "-q", "--no-color")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	fl, al := findingLines(out), alertLines(out)
-	if len(fl) != 12 || len(al) != 0 || len(nonEmptyLines(out)) != 12 {
-		t.Fatalf("quiet output = %d finding lines, %d alert lines, %d total; want 12/0/12:\n%s", len(fl), len(al), len(nonEmptyLines(out)), out)
+	fl := findingLines(out)
+	if len(fl) != 12 || len(nonEmptyLines(out)) != 12 {
+		t.Fatalf("quiet output = %d finding lines, %d total; want 12/12:\n%s", len(fl), len(nonEmptyLines(out)), out)
 	}
 	for _, ln := range fl {
 		if !strings.Contains(ln, "  ->  "+base+"/") {
@@ -459,10 +454,6 @@ func TestCLIFullURLDefault(t *testing.T) {
 			t.Errorf("default output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "[SENSITIVE]") || strings.Contains(out, "[!] Sensitive") {
-		t.Errorf("human output should stay clean (no sensitive markers/alerts):\n%s", out)
-	}
-
 	// -F/--full-url is still accepted (compatibility) and behaves the same.
 	// Finding order is nondeterministic because requests run concurrently, so
 	// compare sorted line sets.
@@ -483,9 +474,9 @@ func TestCLIFullURLDefault(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--no-full-url: exit code = %d", code)
 	}
-	fl, al = findingLines(out), alertLines(out)
-	if len(fl) != 12 || len(al) != 0 {
-		t.Fatalf("--no-full-url: %d finding lines, %d alert lines; want 12/0", len(fl), len(al))
+	fl = findingLines(out)
+	if len(fl) != 12 {
+		t.Fatalf("--no-full-url: %d finding lines, want 12", len(fl))
 	}
 	for _, ln := range fl {
 		if strings.Contains(ln, "http://") {
@@ -526,7 +517,6 @@ func TestCLIJSON(t *testing.T) {
 		Type string `json:"type"`
 		scanner.Summary
 	}
-	var alerts []scanner.Alert
 	foundWeb := false
 	for _, ln := range lines {
 		var probe struct {
@@ -556,15 +546,6 @@ func TestCLIJSON(t *testing.T) {
 				webFinding = f
 				foundWeb = true
 			}
-		case "alert":
-			var a struct {
-				Type string `json:"type"`
-				scanner.Alert
-			}
-			if err := json.Unmarshal([]byte(ln), &a); err != nil {
-				t.Fatalf("alert event: %v", err)
-			}
-			alerts = append(alerts, a.Alert)
 		case "summary":
 			if err := json.Unmarshal([]byte(ln), &summaryEv); err != nil {
 				t.Fatalf("summary event: %v", err)
@@ -572,23 +553,8 @@ func TestCLIJSON(t *testing.T) {
 		}
 	}
 
-	if counts["target"] != 1 || counts["detection"] != 3 || counts["finding"] != 12 || counts["alert"] != 4 || counts["summary"] != 1 {
-		t.Errorf("event counts = %v, want target=1 detection=3 finding=12 alert=4 summary=1", counts)
-	}
-	if len(alerts) != 4 {
-		t.Fatalf("got %d alert events, want 4", len(alerts))
-	}
-	alertURLs := map[string]scanner.Alert{}
-	for _, a := range alerts {
-		if a.Kind != scanner.AlertSensitive || a.Target != target || a.Status != 200 || !strings.Contains(a.Reason, "accessible (HTTP 200)") {
-			t.Errorf("unexpected alert event: %+v", a)
-		}
-		alertURLs[a.URL] = a
-	}
-	for _, wantURL := range []string{target + "web.config", target + "global.asax", target + "administrator/secret.config", target + "administrator/backupfiles/database_backup.bak"} {
-		if _, ok := alertURLs[wantURL]; !ok {
-			t.Errorf("missing sensitive alert for %s (got %v)", wantURL, alertURLs)
-		}
+	if counts["target"] != 1 || counts["detection"] != 3 || counts["finding"] != 12 || counts["summary"] != 1 {
+		t.Errorf("event counts = %v, want target=1 detection=3 finding=12 summary=1", counts)
 	}
 	if !foundWeb {
 		t.Fatal("WEB~1.CON finding event not emitted")
@@ -607,11 +573,6 @@ func TestCLIJSON(t *testing.T) {
 		Resolved: true,
 		FullName: "web.config",
 		FullURL:  target + "web.config",
-
-		Sensitive:       true,
-		SensitiveReason: "sensitive extension .config",
-		Accessible:      true,
-		HTTPStatus:      200,
 	}
 	if webFinding.Finding != wantFinding {
 		t.Errorf("WEB~1.CON finding =\n%+v\nwant\n%+v", webFinding.Finding, wantFinding)
@@ -625,7 +586,7 @@ func TestCLIJSON(t *testing.T) {
 
 	sum := summaryEv.Summary
 	if sum.Targets != 1 || sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Skipped != 0 || sum.Findings != 12 ||
-		sum.Files != 10 || sum.Dirs != 2 || sum.Resolved != 12 || sum.Sensitive != 4 || sum.Alerts != 4 || sum.Errors != 0 {
+		sum.Files != 10 || sum.Dirs != 2 || sum.Resolved != 12 || sum.Errors != 0 {
 		t.Errorf("summary = %+v", sum)
 	}
 	if sum.Requests != mock.RequestCount() {
@@ -643,8 +604,8 @@ func TestCLIJSONQuietOutputFile(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
 	lines := nonEmptyLines(out)
-	if len(lines) != 16 {
-		t.Fatalf("quiet JSON lines = %d, want 12 findings + 4 alerts:\n%s", len(lines), out)
+	if len(lines) != 12 {
+		t.Fatalf("quiet JSON lines = %d, want 12 findings:\n%s", len(lines), out)
 	}
 	typeCounts := map[string]int{}
 	for _, ln := range lines {
@@ -657,8 +618,8 @@ func TestCLIJSONQuietOutputFile(t *testing.T) {
 		}
 		typeCounts[probe.Type]++
 	}
-	if typeCounts["finding"] != 12 || typeCounts["alert"] != 4 || len(typeCounts) != 2 {
-		t.Errorf("quiet JSON event types = %v, want finding=12 alert=4 only", typeCounts)
+	if typeCounts["finding"] != 12 || len(typeCounts) != 1 {
+		t.Errorf("quiet JSON event types = %v, want finding=12 only", typeCounts)
 	}
 	data, err := os.ReadFile(outFile)
 	if err != nil {
@@ -735,8 +696,8 @@ func TestCLITargetFile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 0 {
-		t.Errorf("findings/alerts from @file target = %d/%d, want 12/0:\n%s", len(fl), len(al), out)
+	if fl := findingLines(out); len(fl) != 12 {
+		t.Errorf("finding lines from @file target = %d, want 12:\n%s", len(fl), out)
 	}
 }
 
@@ -1172,8 +1133,8 @@ func TestCLIFollowsHTTPSRedirect(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 0 {
-		t.Errorf("findings/alerts = %d/%d, want 12/0 after following the HTTPS redirect:\n%s", len(fl), len(al), out)
+	if fl := findingLines(out); len(fl) != 12 {
+		t.Errorf("finding lines = %d, want 12 after following the HTTPS redirect:\n%s", len(fl), out)
 	}
 	if !strings.Contains(out, target.URL+"/web.config") {
 		t.Errorf("expected findings on the upgraded https URL:\n%s", out)
@@ -1210,16 +1171,6 @@ func findingLines(out string) []string {
 	var res []string
 	for _, ln := range nonEmptyLines(out) {
 		if strings.HasPrefix(ln, "  [FILE] ") || strings.HasPrefix(ln, "  [DIR]  ") {
-			res = append(res, ln)
-		}
-	}
-	return res
-}
-
-func alertLines(out string) []string {
-	var res []string
-	for _, ln := range nonEmptyLines(out) {
-		if strings.HasPrefix(ln, "[!] Sensitive http") || strings.HasPrefix(ln, "[!] Interesting http") {
 			res = append(res, ln)
 		}
 	}

@@ -247,20 +247,6 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 		}
 	}
 
-	// Flag sensitive file types (configuration, backups, credentials, ...).
-	if sensitive, why := classifySensitive(&f); sensitive {
-		f.Sensitive = true
-		f.SensitiveReason = why
-		d.s.sensitive.Add(1)
-	}
-
-	// Inspect the response of resolved files for accessible sensitive files,
-	// stack traces, directory listings and similar interesting content.
-	var alerts []Alert
-	if f.Resolved && f.Kind == KindFile {
-		alerts = d.s.inspectResolved(ctx, d, &f)
-	}
-
 	if kind == KindDir && !d.s.opts.NoRecurse && d.depth < d.s.opts.MaxDepth {
 		ref := dirRef{display: name, escaped: escapeName(name)}
 		if f.Resolved {
@@ -275,9 +261,6 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 	d.s.recordFinding(f)
 	if d.s.events.OnFinding != nil {
 		d.s.events.OnFinding(f)
-	}
-	for _, a := range alerts {
-		d.s.recordAlert(a)
 	}
 }
 

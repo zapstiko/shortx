@@ -50,13 +50,6 @@ are statically linked (`CGO_ENABLED=0`).
   existence oracle (`_` HTTP method `405` check, or status-code comparison),
   and **extension mixing** against 220+ IIS file extensions (for example stem
   `test` + `soap` → `test.soap`).
-- **Sensitive & interesting response checks** — resolved files are fetched and
-  analysed: sensitive files (configuration, backups, keys, archives, database
-  dumps, source code) and interesting responses (exposed connection strings,
-  machineKey, stack traces, directory listings, `X-SourceFiles` headers, private
-  keys) are reported as `alert` events and extra finding/summary fields in JSON
-  output (`--json`). Human terminal output stays clean: findings show only the
-  short name and resolved full URL.
 - **Tor support** — `--tor` routes every request through Tor's SOCKS5 proxy
   (default `127.0.0.1:9050`; use `--tor-proxy 127.0.0.1:9150` for Tor Browser)
   with DNS resolved through the proxy, which helps avoid IP blocks.
@@ -163,28 +156,28 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.4.0 · IIS 8.3 short filename enumeration
+ShortX v1.5.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
     Server   BaseHTTP Python/3.15.3, Microsoft-IIS/10.0
 [+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
-  [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
-  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
-  [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
   [FILE] /README?~1  ->  http://target.example/readmefile
+  [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
+  [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
+  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
+  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
+  [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
+  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
   [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
   [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
-  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
-  [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
-  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
 [*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
   [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
   [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
   [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
 
-[*] Finished in 0.13s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1551 retries=0 errors=0
+[*] Finished in 0.12s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1541 retries=0 errors=0
 ```
 
 The scan above ran against the bundled test fixture; `extra.txt` supplies the
@@ -205,10 +198,6 @@ How to read the results:
   bare resolved names instead.
 - `[-] Ignoring target ...` means the target is not IIS-related or not
   vulnerable; it is skipped and counted as `skipped` in the JSON summary.
-- Human output is intentionally compact: only findings and the summary are
-  shown. Sensitive files and interesting responses found during response
-  inspection are available as `alert` events and extra fields in JSON output
-  (see [Sensitive & interesting responses](#sensitive--interesting-responses)).
 - `[i] Target redirects to <url> — scanning it instead` appears when the
   fingerprint probe was redirected to the same path on another scheme/host
   (for example `http://` → `https://`); enumeration continues on that URL.
@@ -360,7 +349,7 @@ characters following a percent sign can produce false positives; add it with
 | `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `--no-full-url` | Print bare resolved names instead of full URLs (full URLs are the default) |
-| `-q, --quiet` | Only print findings (`alert` events are still emitted in JSON mode) |
+| `-q, --quiet` | Only print findings |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
 
 ### Update and miscellaneous flags
@@ -444,54 +433,26 @@ Resolution caveats:
   unregistered method. If that does not hold, `status` mode is used, which is
   more prone to false positives when the server returns custom error pages.
 
-## Sensitive and interesting responses
-
-After a filename is resolved, ShortX requests its full URL and inspects the
-response (headers and the first 8 KiB of the body). The fingerprint response of
-each target is inspected the same way. Results are reported as extra fields and
-`alert` events in JSON output (`--json`); human terminal output keeps the
-compact v1.1.0 design (findings with full URLs plus the summary line).
-
-- **Sensitive findings** — files whose extension or name suggests configuration,
-  credentials, backups, archives, database dumps, source code or key material
-  (`config`, `bak`, `zip`, `sql`, `mdb`, `pem`, `key`, `dll`, `asax`,
-  `web.config`, `appsettings`, `secret`, `backup`, …). The `finding` event
-  carries `sensitive: true` and `sensitive_reason`, plus `accessible` and
-  `http_status` for resolved files. When a sensitive file is actually served
-  (HTTP 200) an `alert` event with `kind: "sensitive"` is emitted. Unresolved
-  findings with sensitive 8.3 extensions (for example `.CON`, `.BAK`) are also
-  marked `sensitive: true`.
-- **Interesting responses** — response contents that leak useful information:
-  exposed connection strings, ASP.NET `machineKey`, configuration file content,
-  ASP.NET stack traces, database error messages (`SQLSTATE`, `ORA-`, OLE DB),
-  directory listings, private key material, and the IIS `X-SourceFiles` header.
-  These are emitted as `alert` events with `kind: "interesting"`.
-- The JSON `summary` includes `skipped`, `sensitive` and `alerts` counters.
-
-In JSON mode `-q` limits the stream to `finding` and `alert` events.
-
 ## JSON output
 
 `--format json` (or `--json`) emits one JSON object per line (NDJSON). Event
 types are distinguished by the `type` field. Example events (trimmed to one
-finding and one alert; the summary reflects the sample scan above):
+finding; the summary reflects the sample scan above):
 
 ```json
 {"type":"target","url":"http://target.example/","server":"BaseHTTP Python/3.15.3, Microsoft-IIS/10.0","probe_status":404,"reachable":true}
 {"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
-{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config","sensitive":true,"sensitive_reason":"sensitive extension .config","accessible":true,"http_status":200}
-{"type":"alert","target":"http://target.example/","url":"http://target.example/web.config","kind":"sensitive","reason":"sensitive file is accessible (HTTP 200)","status":200}
-{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"skipped":0,"findings":12,"files":10,"dirs":2,"resolved":12,"sensitive":4,"alerts":4,"requests":1551,"retries":0,"errors":0,"duration_ms":118}
+{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
+{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"skipped":0,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1541,"retries":0,"errors":0,"duration_ms":118}
 ```
 
 | Event `type` | Fields |
 | --- | --- |
 | `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `redirect_followed`, `error` |
 | `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
-| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url`, `sensitive`, `sensitive_reason`, `accessible`, `http_status` |
-| `alert` | `target`, `url`, `kind` (`sensitive`/`interesting`), `reason`, `status` |
+| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url` |
 | `log` | `level`, `message` (only with `-v` / `-vv`) |
-| `summary` | `targets`, `reachable`, `vulnerable`, `skipped`, `findings`, `files`, `dirs`, `resolved`, `sensitive`, `alerts`, `requests`, `retries`, `errors`, `duration_ms` |
+| `summary` | `targets`, `reachable`, `vulnerable`, `skipped`, `findings`, `files`, `dirs`, `resolved`, `requests`, `retries`, `errors`, `duration_ms` |
 
 `probe_status` is the HTTP status of the initial fingerprint request (the
 target URL with `.aspx` appended, e.g. `http://target.example/.aspx`), not a
@@ -571,7 +532,6 @@ internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
 internal/scanner/wordlist.txt  embedded built-in wordlist (curated + extended)
 internal/scanner/extensions.txt  built-in IIS extension list for name mixing
-internal/scanner/analyze.go  sensitivity classification and response analysis
 internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
@@ -583,9 +543,8 @@ enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
-response analysis (sensitive/interesting findings and alerts in JSON), skipped
-non-vulnerable targets, clean human output, Tor/SOCKS5
-routing, HTTP→HTTPS redirect following and canonical-redirect rejection,
+skipped non-vulnerable targets, clean human output, Tor/SOCKS5 routing,
+HTTP→HTTPS redirect following and canonical-redirect rejection,
 character-set fallback, directory summaries, JSON/quiet/output-file behavior
 and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering

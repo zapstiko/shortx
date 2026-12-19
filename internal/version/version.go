@@ -9,7 +9,7 @@ const Author = "Abu Raihan Biswas (@zapstiko)"
 //	go build -ldflags "-X github.com/zapstiko/shortx/internal/version.Version=1.0.2"
 var (
 	// Version is the semantic version of ShortX.
-	Version = "1.4.0"
+	Version = "1.5.0"
 	// Commit is the git commit the binary was built from (optional).
 	Commit = ""
 	// Date is the build date (optional).

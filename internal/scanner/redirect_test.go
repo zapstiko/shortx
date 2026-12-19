@@ -128,7 +128,7 @@ func TestScanFollowsHTTPSRedirect(t *testing.T) {
 	if !strings.HasPrefix(targetEv.URL, "http://") {
 		t.Errorf("TargetInfo.URL = %q, want the original http:// URL preserved", targetEv.URL)
 	}
-	if sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Skipped != 0 || sum.Findings != 12 || sum.Resolved != 11 || sum.Sensitive != 4 || sum.Alerts != 4 {
+	if sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Skipped != 0 || sum.Findings != 12 || sum.Resolved != 11 {
 		t.Errorf("summary = %+v, want full enumeration on the upgraded HTTPS URL", sum)
 	}
 	if len(detections) != 3 {

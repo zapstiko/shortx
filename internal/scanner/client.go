@@ -21,7 +21,6 @@ type httpResult struct {
 	Status   int
 	Header   http.Header
 	Location string
-	Body     []byte // first 8 KiB of the response body (for response inspection)
 }
 
 // clientStats holds atomic counters shared by all requests of a scan.
@@ -305,7 +304,6 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 	if c.trace != nil {
 		c.trace("< %d %s %s", resp.StatusCode, method, rawURL)
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 
@@ -313,7 +311,6 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 		Status:   resp.StatusCode,
 		Header:   resp.Header,
 		Location: resp.Header.Get("Location"),
-		Body:     body,
 	}, nil, false
 }
 

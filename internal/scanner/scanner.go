@@ -18,15 +18,10 @@ type Scanner struct {
 	events Events
 	index  *wordIndex
 
-	findings  atomic.Int64
-	files     atomic.Int64
-	dirs      atomic.Int64
-	resolved  atomic.Int64
-	sensitive atomic.Int64
-	alerts    atomic.Int64
-
-	alertMu    sync.Mutex
-	seenAlerts map[string]bool
+	findings atomic.Int64
+	files    atomic.Int64
+	dirs     atomic.Int64
+	resolved atomic.Int64
 }
 
 // New creates a Scanner from opts. Call Close when the scanner is no longer
@@ -40,7 +35,7 @@ func New(opts Options, events Events) (*Scanner, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Scanner{opts: opts, client: c, stats: stats, events: events, seenAlerts: make(map[string]bool)}
+	s := &Scanner{opts: opts, client: c, stats: stats, events: events}
 	if c.proxyCA != "" {
 		s.logf("debug", "trusted interception CA %q from proxy (http://burp/cert)", c.proxyCA)
 	}
@@ -83,27 +78,6 @@ func (s *Scanner) recordFinding(f Finding) {
 	}
 }
 
-// recordAlert de-duplicates and emits an interesting/sensitive observation.
-func (s *Scanner) recordAlert(a Alert) {
-	if a.Target == "" || a.URL == "" || a.Reason == "" {
-		return
-	}
-	key := a.Kind + "\x00" + strings.ToLower(a.URL) + "\x00" + a.Reason
-	s.alertMu.Lock()
-	if s.seenAlerts[key] {
-		s.alertMu.Unlock()
-		return
-	}
-	s.seenAlerts[key] = true
-	s.alertMu.Unlock()
-
-	s.alerts.Add(1)
-	s.logf("debug", "%s: %s alert: %s (%s)", a.Target, a.Kind, a.URL, a.Reason)
-	if s.events.OnAlert != nil {
-		s.events.OnAlert(a)
-	}
-}
-
 // Scan runs the scanner against targets and returns a summary. Targets may be
 // host names or URLs; NormalizeTarget is applied to each of them. The context
 // can be cancelled to stop the scan early.
@@ -130,8 +104,6 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) Summary {
 	sum.Files = int(s.files.Load())
 	sum.Dirs = int(s.dirs.Load())
 	sum.Resolved = int(s.resolved.Load())
-	sum.Sensitive = int(s.sensitive.Load())
-	sum.Alerts = int(s.alerts.Load())
 	sum.Requests = s.stats.requests.Load()
 	sum.Retries = s.stats.retries.Load()
 	sum.Errors = s.stats.errors.Load()
@@ -200,18 +172,6 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 		s.events.OnTarget(info)
 	}
 	sum.Reachable++
-
-	// Inspect the fingerprint response for interesting details (exposed stack
-	// traces, directory listings, X-SourceFiles headers, ...).
-	if reasons := analyzeResponse(res.Status, res.Header, res.Body, false); len(reasons) > 0 {
-		s.recordAlert(Alert{
-			Target: base,
-			URL:    probeURL,
-			Kind:   AlertInteresting,
-			Reason: strings.Join(reasons, "; "),
-			Status: res.Status,
-		})
-	}
 
 	type dirTask struct {
 		url    string

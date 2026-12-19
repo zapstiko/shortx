@@ -198,11 +198,6 @@ type evLog struct {
 	Message string `json:"message"`
 }
 
-type evAlert struct {
-	Type string `json:"type"`
-	scanner.Alert
-}
-
 type evSummary struct {
 	Type string `json:"type"`
 	scanner.Summary
@@ -236,7 +231,6 @@ func (r *reporter) events() scanner.Events {
 		OnTarget:    r.onTarget,
 		OnDetection: r.onDetection,
 		OnFinding:   r.onFinding,
-		OnAlert:     r.onAlert,
 		OnDirDone:   r.onDirDone,
 		OnLog:       r.onLog,
 		OnDone:      r.onDone,
@@ -472,14 +466,6 @@ func (r *reporter) onDirDone(d scanner.DirSummary) {
 	}
 	line := fmt.Sprintf("[-] No directories or files found in %s (server may be filtered or unstable)", d.Dir)
 	r.line(false, r.st.paint(ansiGrey, line), line)
-}
-
-// onAlert emits sensitive/interesting response alerts as JSON events. Human
-// output keeps the clean finding-only format, so alerts are not printed there.
-func (r *reporter) onAlert(a scanner.Alert) {
-	if r.json {
-		r.emitJSON(true, evAlert{Type: "alert", Alert: a})
-	}
 }
 
 func (r *reporter) onLog(l scanner.LogEntry) {
