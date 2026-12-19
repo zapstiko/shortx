@@ -275,6 +275,28 @@ type Finding struct {
 	Resolved bool   `json:"resolved"`
 	FullName string `json:"fullname,omitempty"`
 	FullURL  string `json:"full_url,omitempty"`
+
+	// Sensitivity and response inspection results (resolved files only).
+	Sensitive       bool   `json:"sensitive,omitempty"`
+	SensitiveReason string `json:"sensitive_reason,omitempty"`
+	Accessible      bool   `json:"accessible,omitempty"`
+	HTTPStatus      int    `json:"http_status,omitempty"`
+}
+
+// Alert kinds.
+const (
+	AlertSensitive   = "sensitive"
+	AlertInteresting = "interesting"
+)
+
+// Alert reports an interesting or sensitive observation, for example an
+// accessible configuration file, an exposed stack trace or a directory listing.
+type Alert struct {
+	Target string `json:"target"`
+	URL    string `json:"url"`
+	Kind   string `json:"kind"` // "sensitive" or "interesting"
+	Reason string `json:"reason"`
+	Status int    `json:"status,omitempty"`
 }
 
 // Summary aggregates statistics for a whole Scan call.
@@ -282,10 +304,13 @@ type Summary struct {
 	Targets    int   `json:"targets"`
 	Reachable  int   `json:"reachable"`
 	Vulnerable int   `json:"vulnerable"`
+	Skipped    int   `json:"skipped"`
 	Findings   int   `json:"findings"`
 	Files      int   `json:"files"`
 	Dirs       int   `json:"dirs"`
 	Resolved   int   `json:"resolved"`
+	Sensitive  int   `json:"sensitive"`
+	Alerts     int   `json:"alerts"`
 	Requests   int64 `json:"requests"`
 	Retries    int64 `json:"retries"`
 	Errors     int64 `json:"errors"`
@@ -305,6 +330,7 @@ type Events struct {
 	OnTarget    func(TargetInfo)
 	OnDetection func(DetectionInfo)
 	OnFinding   func(Finding)
+	OnAlert     func(Alert)
 	OnLog       func(LogEntry)
 	OnDone      func(Summary)
 }

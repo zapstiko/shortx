@@ -20,6 +20,7 @@ type httpResult struct {
 	Status   int
 	Header   http.Header
 	Location string
+	Body     []byte // first 8 KiB of the response body (for response inspection)
 }
 
 // clientStats holds atomic counters shared by all requests of a scan.
@@ -288,12 +289,21 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 			}
 			return nil, err, false
 		}
+		if c.proxyURL != "" && strings.HasPrefix(strings.ToLower(c.proxyURL), "socks") &&
+			strings.Contains(strings.ToLower(err.Error()), "connection refused") {
+			host := c.proxyURL
+			if u, perr := url.Parse(c.proxyURL); perr == nil && u.Host != "" {
+				host = u.Host
+			}
+			return nil, fmt.Errorf("%w (hint: is the SOCKS5/Tor proxy running at %s?)", err, host), false
+		}
 		return nil, err, true
 	}
 	c.stats.requests.Add(1)
 	if c.trace != nil {
 		c.trace("< %d %s %s", resp.StatusCode, method, rawURL)
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 
@@ -301,6 +311,7 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 		Status:   resp.StatusCode,
 		Header:   resp.Header,
 		Location: resp.Header.Get("Location"),
+		Body:     body,
 	}, nil, false
 }
 

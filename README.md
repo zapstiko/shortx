@@ -39,12 +39,23 @@ are statically linked (`CGO_ENABLED=0`).
   limits are reached; handles multiple tilde buckets.
 - **Directory recursion** — classifies findings as files or directories and
   recursively scans discovered directories (configurable depth).
+- **Skip non-targets** — after detection, targets that are not IIS-related or
+  not vulnerable are ignored (counted as `skipped`) and the scan moves on.
 - **Long-name resolution** — maps short names back to full filenames using a
   built-in wordlist (24,000+ usable candidates covering common IIS / ASP.NET
   files, directories, backups and admin paths), extra custom wordlists, an
   existence oracle (`_` HTTP method `405` check, or status-code comparison),
   and **extension mixing** against 220+ IIS file extensions (for example stem
   `test` + `soap` → `test.soap`).
+- **Sensitive & interesting response alerts** — resolved files are fetched and
+  analysed: sensitive files (configuration, backups, keys, archives, database
+  dumps, source code) are marked `[SENSITIVE]`, and interesting responses
+  (exposed connection strings, machineKey, stack traces, directory listings,
+  `X-SourceFiles` headers, private keys) are highlighted as alerts. Sensitive
+  findings are listed again with full URLs at the end of the run.
+- **Tor support** — `--tor` routes every request through Tor's SOCKS5 proxy
+  (default `127.0.0.1:9050`; use `--tor-proxy 127.0.0.1:9150` for Tor Browser)
+  with DNS resolved through the proxy, which helps avoid IP blocks.
 - **Multiple targets** — pass URLs as arguments, with `-u/--url` or
   `-a/--add-url`, or load them from files with `-l/--list` or `@targets.txt`.
 - **Flexible output** — colored human-readable output, NDJSON event stream
@@ -148,28 +159,38 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.1.0 · IIS 8.3 short filename enumeration
+ShortX v1.2.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
-    Server   Microsoft-IIS/10.0
+    Server   BaseHTTP Python/3.15.3, Microsoft-IIS/10.0
 [+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
   [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
-  [FILE] /README?~1  ->  http://target.example/readmefile
-  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
   [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
+  [FILE] /WEB~1.CON?  ->  http://target.example/web.config  [SENSITIVE]
+[!] Sensitive http://target.example/web.config  — sensitive file is accessible (HTTP 200)
+  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax  [SENSITIVE]
+[!] Sensitive http://target.example/global.asax  — sensitive file is accessible (HTTP 200)
+  [FILE] /README?~1  ->  http://target.example/readmefile
   [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
-  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
   [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
+  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
   [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
-  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
 [*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
   [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
-  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
+  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config  [SENSITIVE]
+[!] Sensitive http://target.example/administrator/secret.config  — sensitive file is accessible (HTTP 200)
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
-  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
+  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak  [SENSITIVE]
+[!] Sensitive http://target.example/administrator/backupfiles/database_backup.bak  — sensitive file is accessible (HTTP 200)
 
-[*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1541 retries=0 errors=0
+[!] Sensitive findings (4):
+    http://target.example/web.config  — sensitive file is accessible (HTTP 200)
+    http://target.example/global.asax  — sensitive file is accessible (HTTP 200)
+    http://target.example/administrator/secret.config  — sensitive file is accessible (HTTP 200)
+    http://target.example/administrator/backupfiles/database_backup.bak  — sensitive file is accessible (HTTP 200)
+
+[*] Finished in 0.15s · targets=1 vulnerable=1 skipped=0 findings=12 (files=10 dirs=2 resolved=12) sensitive=4 alerts=4 requests=1551 retries=0 errors=0
 ```
 
 The scan above ran against the bundled test fixture; `extra.txt` supplies the
@@ -188,6 +209,16 @@ How to read the results:
 - `-> URL` is the resolved full URL, shown by default; it only appears after the
   candidate was confirmed to exist on the server. Use `--no-full-url` to print
   bare resolved names instead.
+- `[SENSITIVE]` marks files that look security-relevant (configuration, backups,
+  keys, archives, database dumps, source code; see
+  [Sensitive & interesting responses](#sensitive--interesting-responses)).
+- `[!] Sensitive <url> — <reason>` / `[!] Interesting <url> — <reason>` alert
+  lines highlight exposed sensitive files and interesting responses (for
+  example connection strings, stack traces or directory listings). Sensitive
+  hits are listed once more with their full URLs under **Sensitive findings**
+  before the summary.
+- `[-] Ignoring target ...` means the target is not IIS-related or not
+  vulnerable; it is skipped and counted as `skipped` in the summary.
 
 ## How it works
 
@@ -286,6 +317,8 @@ shortx --version
 | `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
 | `--auth USER:PASS` | HTTP Basic authentication credentials |
 | `-x, --proxy URL` | Proxy URL (`http`, `https`, `socks5` or `socks5h`); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works. With Burp Suite, its interception CA is fetched and trusted automatically from `http://burp/cert`, so HTTPS targets work without `-k` |
+| `--tor` | Route all requests through Tor's SOCKS5 proxy at `127.0.0.1:9050` (`socks5h`, DNS resolved through Tor). Also applies to `--update` |
+| `--tor-proxy ADDR` | Tor SOCKS5 proxy address (default `127.0.0.1:9050`; Tor Browser uses `127.0.0.1:9150`). Implies `--tor`; cannot be combined with `--proxy` |
 | `-k, --insecure` | Do not verify TLS certificates |
 | `-t, --timeout SECONDS` | Per-request timeout (default `10`) |
 | `--retries N` | Retries for transport-level failures (default `2`) |
@@ -327,7 +360,7 @@ characters following a percent sign can produce false positives; add it with
 | `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
 | `--no-full-url` | Print bare resolved names instead of full URLs (full URLs are the default) |
-| `-q, --quiet` | Only print findings |
+| `-q, --quiet` | Only print findings and alerts |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
 
 ### Update and miscellaneous flags
@@ -411,26 +444,51 @@ Resolution caveats:
   unregistered method. If that does not hold, `status` mode is used, which is
   more prone to false positives when the server returns custom error pages.
 
+## Sensitive and interesting responses
+
+After a filename is resolved, ShortX requests its full URL and inspects the
+response (headers and the first 8 KiB of the body). The fingerprint response of
+each target is inspected the same way.
+
+- **Sensitive findings** — files whose extension or name suggests configuration,
+  credentials, backups, archives, database dumps, source code or key material
+  (`config`, `bak`, `zip`, `sql`, `mdb`, `pem`, `key`, `dll`, `asax`,
+  `web.config`, `appsettings`, `secret`, `backup`, …). They get a `[SENSITIVE]`
+  marker, and when they are actually served (HTTP 200) an alert is raised and
+  the URL is listed under **Sensitive findings**. Unresolved findings with
+  sensitive 8.3 extensions (for example `.CON`, `.BAK`) are still marked
+  `[SENSITIVE]`.
+- **Interesting responses** — response contents that leak useful information:
+  exposed connection strings, ASP.NET `machineKey`, configuration file content,
+  ASP.NET stack traces, database error messages (`SQLSTATE`, `ORA-`, OLE DB),
+  directory listings, private key material, and the IIS `X-SourceFiles` header.
+
+Alerts are printed immediately (red for sensitive, yellow for interesting) and
+emitted as `alert` events in JSON mode. Use `-q` to keep the output limited to
+findings and alerts.
+
 ## JSON output
 
 `--format json` (or `--json`) emits one JSON object per line (NDJSON). Event
 types are distinguished by the `type` field. Example events (trimmed to one
-finding; the summary reflects the sample scan above):
+finding and one alert; the summary reflects the sample scan above):
 
 ```json
-{"type":"target","url":"http://target.example/","server":"Microsoft-IIS/10.0","probe_status":404,"reachable":true}
+{"type":"target","url":"http://target.example/","server":"BaseHTTP Python/3.15.3, Microsoft-IIS/10.0","probe_status":404,"reachable":true}
 {"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
-{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
-{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1541,"retries":0,"errors":0,"duration_ms":25}
+{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config","sensitive":true,"sensitive_reason":"sensitive extension .config","accessible":true,"http_status":200}
+{"type":"alert","target":"http://target.example/","url":"http://target.example/web.config","kind":"sensitive","reason":"sensitive file is accessible (HTTP 200)","status":200}
+{"type":"summary","targets":1,"reachable":1,"vulnerable":1,"skipped":0,"findings":12,"files":10,"dirs":2,"resolved":12,"sensitive":4,"alerts":4,"requests":1551,"retries":0,"errors":0,"duration_ms":118}
 ```
 
 | Event `type` | Fields |
 | --- | --- |
 | `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `error` |
 | `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
-| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url` |
+| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url`, `sensitive`, `sensitive_reason`, `accessible`, `http_status` |
+| `alert` | `target`, `url`, `kind` (`sensitive`/`interesting`), `reason`, `status` |
 | `log` | `level`, `message` (only with `-v` / `-vv`) |
-| `summary` | `targets`, `reachable`, `vulnerable`, `findings`, `files`, `dirs`, `resolved`, `requests`, `retries`, `errors`, `duration_ms` |
+| `summary` | `targets`, `reachable`, `vulnerable`, `skipped`, `findings`, `files`, `dirs`, `resolved`, `sensitive`, `alerts`, `requests`, `retries`, `errors`, `duration_ms` |
 
 `probe_status` is the HTTP status of the initial fingerprint request (the
 target URL with `.aspx` appended, e.g. `http://target.example/.aspx`), not a
@@ -446,6 +504,11 @@ scan result. Optional fields with empty values are omitted.
 - **WAF or rate limiting:** lower concurrency (`-c 5`), keep retries enabled,
   and consider `--patience 1`. Unstable responses are automatically skipped
   during calibration, but an aggressive WAF can still hide results.
+- **IP blocks / anonymity with Tor:** `--tor` sends all traffic (including
+  `--update`) through Tor's SOCKS5 proxy at `127.0.0.1:9050`; use
+  `--tor-proxy 127.0.0.1:9150` for Tor Browser. DNS is resolved through the
+  proxy (`socks5h`). If the proxy is unreachable the error includes a hint, and
+  connection-refused errors are not retried.
 - **HTTPS through an intercepting proxy:** when `--proxy` points at Burp
   Suite, ShortX trusts Burp's CA automatically (fetched from `http://burp/cert`
   through the proxy), so HTTPS targets work without `-k` — also for `--update`.
@@ -500,6 +563,7 @@ internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
 internal/scanner/wordlist.txt  embedded built-in wordlist (curated + extended)
 internal/scanner/extensions.txt  built-in IIS extension list for name mixing
+internal/scanner/analyze.go  sensitivity classification and response analysis
 internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
@@ -511,7 +575,8 @@ enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
-JSON/quiet/output-file behavior and CLI error handling.
+sensitive/interesting response alerts, skipped non-vulnerable targets, Tor/SOCKS5
+routing, JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe

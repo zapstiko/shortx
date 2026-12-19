@@ -27,6 +27,8 @@ type config struct {
 	userAgent    string
 	auth         string
 	proxy        string
+	tor          bool
+	torProxy     *string
 	insecure     bool
 	concurrency  int
 	timeout      int
@@ -132,6 +134,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if cfg.version {
 		fmt.Fprintln(stdout, version.String())
 		return 0
+	}
+	if cfg.tor || cfg.torProxy != nil {
+		if cfg.proxy != "" {
+			return usageError(stderr, "--proxy and --tor cannot be used together")
+		}
+		addr := "127.0.0.1:9050"
+		if cfg.torProxy != nil {
+			addr = strings.TrimSpace(*cfg.torProxy)
+			if addr == "" {
+				return usageError(stderr, "--tor-proxy requires an address")
+			}
+		}
+		if !strings.Contains(addr, "://") {
+			addr = "socks5h://" + strings.TrimPrefix(addr, "//")
+		}
+		cfg.proxy = addr
 	}
 	if cfg.proxy != "" {
 		normalized, err := scanner.NormalizeProxyURL(cfg.proxy)
@@ -329,6 +347,8 @@ func flagDefs(c *config) []*flagDef {
 		{long: "user-agent", short: "A", arg: "STRING", usage: "User-Agent header", set: stringFlag(&c.userAgent)},
 		{long: "auth", arg: "USER:PASS", usage: "HTTP Basic authentication credentials", set: stringFlag(&c.auth)},
 		{long: "proxy", short: "x", arg: "URL", usage: "proxy URL (http, https or socks5)", set: stringFlag(&c.proxy)},
+		{long: "tor", usage: "route requests through Tor (SOCKS5 proxy at 127.0.0.1:9050)", set: boolFlag(&c.tor)},
+		{long: "tor-proxy", arg: "ADDR", usage: "Tor SOCKS5 proxy address (default 127.0.0.1:9050; Tor Browser uses 127.0.0.1:9150)", set: optionalStringFlag(&c.torProxy)},
 		{long: "insecure", short: "k", usage: "do not verify TLS certificates", set: boolFlag(&c.insecure)},
 		{long: "timeout", short: "t", arg: "SECONDS", usage: "per-request timeout", set: intFlag(&c.timeout)},
 		{long: "retries", arg: "N", usage: "retries for failed requests", set: intFlag(&c.retries)},
@@ -388,6 +408,8 @@ TARGETS AND HTTP
   -A, --user-agent STRING     User-Agent header (default: a recent desktop Chrome UA)
       --auth USER:PASS        HTTP Basic authentication credentials
   -x, --proxy URL             proxy URL, e.g. 127.0.0.1:8080 (http, https, socks5; Burp CA trusted automatically)
+      --tor                   route requests through Tor (SOCKS5 at 127.0.0.1:9050)
+      --tor-proxy ADDR        Tor SOCKS5 proxy address (default 127.0.0.1:9050; Tor Browser: 127.0.0.1:9150)
   -k, --insecure              do not verify TLS certificates
   -t, --timeout SECONDS       per-request timeout (default %d)
       --retries N             retries for failed requests (default %d)

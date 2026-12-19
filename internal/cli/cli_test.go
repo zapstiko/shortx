@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -175,6 +178,25 @@ func TestParseArgsOptionalAutocompleteValue(t *testing.T) {
 	}
 }
 
+func TestParseArgsTorFlags(t *testing.T) {
+	c := defaultConfig()
+	pos, err := parseArgs([]string{"--tor", "--tor-proxy", "127.0.0.1:9150", "http://example.com/"}, flagDefs(&c))
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if !c.tor || c.torProxy == nil || *c.torProxy != "127.0.0.1:9150" || len(pos) != 1 || pos[0] != "http://example.com/" {
+		t.Errorf("--tor parse: tor=%v torProxy=%v pos=%v", c.tor, c.torProxy, pos)
+	}
+
+	c = defaultConfig()
+	if _, err := parseArgs([]string{"--tor-proxy=127.0.0.1:9150"}, flagDefs(&c)); err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if c.torProxy == nil || *c.torProxy != "127.0.0.1:9150" {
+		t.Errorf("--tor-proxy= parse: torProxy=%v", c.torProxy)
+	}
+}
+
 func TestParseArgsErrors(t *testing.T) {
 	cases := [][]string{
 		{"--bogus"},
@@ -211,7 +233,8 @@ func TestCLIHelpAndVersion(t *testing.T) {
 			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") ||
 			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") ||
 			!strings.Contains(out, "-a, --add-url URL") || !strings.Contains(out, "-l, --list FILE") ||
-			!strings.Contains(out, "-r, --autocomplete [MODE]") || !strings.Contains(out, "--no-full-url") {
+			!strings.Contains(out, "-r, --autocomplete [MODE]") || !strings.Contains(out, "--no-full-url") ||
+			!strings.Contains(out, "--tor") || !strings.Contains(out, "--tor-proxy") {
 			t.Errorf("%v: code=%d", args, code)
 		}
 		if strings.Contains(out, "COMMANDS") {
@@ -296,9 +319,22 @@ func TestCLIUpdateFlag(t *testing.T) {
 		t.Errorf("ProxyURL = %q, want normalized http://127.0.0.1:8080", got.ProxyURL)
 	}
 
+	// --tor enables Tor via the default or a custom SOCKS5 endpoint.
+	code, _, errOut = runCLI("-U", "--tor", "--tor-proxy", "127.0.0.1:9150")
+	if code != 0 || errOut != "" || calls != 3 {
+		t.Errorf("--tor update: code=%d stderr=%q calls=%d", code, errOut, calls)
+	}
+	if got.ProxyURL != "socks5h://127.0.0.1:9150" {
+		t.Errorf("--tor ProxyURL = %q, want socks5h://127.0.0.1:9150", got.ProxyURL)
+	}
+	code, _, errOut = runCLI("-U", "--tor")
+	if code != 0 || errOut != "" || calls != 4 || got.ProxyURL != "socks5h://127.0.0.1:9050" {
+		t.Errorf("--tor default: code=%d stderr=%q calls=%d proxy=%q", code, errOut, calls, got.ProxyURL)
+	}
+
 	// --update is equivalent.
 	code, _, errOut = runCLI("--update")
-	if code != 0 || errOut != "" || calls != 3 {
+	if code != 0 || errOut != "" || calls != 5 {
 		t.Errorf("--update: code=%d stderr=%q calls=%d", code, errOut, calls)
 	}
 
@@ -362,8 +398,15 @@ func TestCLIHumanScan(t *testing.T) {
 		"/administrator/backupfiles/DATABA?~1.BAK?",
 		"database_backup.bak",
 		"Finished in",
-		"targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12)",
+		"targets=1 vulnerable=1 skipped=0 findings=12 (files=10 dirs=2 resolved=12)",
+		"sensitive=4 alerts=4",
 		"errors=0",
+		"[SENSITIVE]",
+		"[!] Sensitive " + base + "/web.config",
+		"Sensitive findings (4):",
+		base + "/administrator/secret.config",
+		base + "/administrator/backupfiles/database_backup.bak",
+		base + "/global.asax",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q\n--- output ---\n%s", want, out)
@@ -376,25 +419,30 @@ func TestCLIHumanScan(t *testing.T) {
 	if got := strings.Count(out, "  [DIR]  "); got != 2 {
 		t.Errorf("DIR finding lines = %d, want 2", got)
 	}
+	if got := len(alertLines(out)); got != 4 {
+		t.Errorf("alert lines = %d, want 4:\n%s", got, out)
+	}
+	// The 4 sensitive finding lines carry the [SENSITIVE] marker.
+	if got := strings.Count(out, "[SENSITIVE]"); got != 4 {
+		t.Errorf("finding lines with [SENSITIVE] marker = %d, want 4:\n%s", got, out)
+	}
 }
 
 func TestCLIFullURLDefault(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 
-	// Full URLs are shown by default, without -F/--full-url.
+	// Full URLs are shown by default, without -F/--full-url. Quiet mode prints
+	// only findings and their alerts.
 	code, out, errOut := runCLI(base, "-w", wl, "-q", "--no-color")
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	lines := nonEmptyLines(out)
-	if len(lines) != 12 {
-		t.Fatalf("quiet output lines = %d, want 12 findings only:\n%s", len(lines), out)
+	fl, al := findingLines(out), alertLines(out)
+	if len(fl) != 12 || len(al) != 4 || len(nonEmptyLines(out)) != 16 {
+		t.Fatalf("quiet output = %d finding lines, %d alert lines, %d total; want 12/4/16:\n%s", len(fl), len(al), len(nonEmptyLines(out)), out)
 	}
-	for _, ln := range lines {
-		if !strings.HasPrefix(ln, "  [FILE] ") && !strings.HasPrefix(ln, "  [DIR]  ") {
-			t.Errorf("unexpected non-finding line in quiet mode: %q", ln)
-		}
+	for _, ln := range fl {
 		if !strings.Contains(ln, "  ->  "+base+"/") {
 			t.Errorf("default finding line should show the resolved full URL: %q", ln)
 		}
@@ -405,9 +453,15 @@ func TestCLIFullURLDefault(t *testing.T) {
 		"->  " + base + "/default.aspx",
 		"->  " + base + "/administrator/backupfiles/",
 		"->  " + base + "/administrator/backupfiles/database_backup.bak",
+		"[" + "SENSITIVE]",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("default output missing resolved full URL %q:\n%s", want, out)
+			t.Errorf("default output missing %q:\n%s", want, out)
+		}
+	}
+	for _, ln := range al {
+		if !strings.Contains(ln, base+"/") || !strings.Contains(ln, "accessible (HTTP 200)") {
+			t.Errorf("alert line should carry the full URL and reason: %q", ln)
 		}
 	}
 
@@ -426,13 +480,20 @@ func TestCLIFullURLDefault(t *testing.T) {
 		}
 	}
 
-	// --no-full-url restores bare resolved names.
+	// --no-full-url restores bare resolved names on finding lines; alert lines
+	// always keep their full URLs.
 	code, out, _ = runCLI(base, "-w", wl, "-q", "--no-full-url", "--no-color")
 	if code != 0 {
 		t.Fatalf("--no-full-url: exit code = %d", code)
 	}
-	if strings.Contains(out, "http://") {
-		t.Errorf("--no-full-url output should not contain URLs:\n%s", out)
+	fl, al = findingLines(out), alertLines(out)
+	if len(fl) != 12 || len(al) != 4 {
+		t.Fatalf("--no-full-url: %d finding lines, %d alert lines; want 12/4", len(fl), len(al))
+	}
+	for _, ln := range fl {
+		if strings.Contains(ln, "http://") {
+			t.Errorf("--no-full-url finding line should not contain a URL: %q", ln)
+		}
 	}
 	for _, want := range []string{"->  web.config", "->  administrator/", "->  database_backup.bak"} {
 		if !strings.Contains(out, want) {
@@ -468,6 +529,7 @@ func TestCLIJSON(t *testing.T) {
 		Type string `json:"type"`
 		scanner.Summary
 	}
+	var alerts []scanner.Alert
 	foundWeb := false
 	for _, ln := range lines {
 		var probe struct {
@@ -497,6 +559,15 @@ func TestCLIJSON(t *testing.T) {
 				webFinding = f
 				foundWeb = true
 			}
+		case "alert":
+			var a struct {
+				Type string `json:"type"`
+				scanner.Alert
+			}
+			if err := json.Unmarshal([]byte(ln), &a); err != nil {
+				t.Fatalf("alert event: %v", err)
+			}
+			alerts = append(alerts, a.Alert)
 		case "summary":
 			if err := json.Unmarshal([]byte(ln), &summaryEv); err != nil {
 				t.Fatalf("summary event: %v", err)
@@ -504,8 +575,23 @@ func TestCLIJSON(t *testing.T) {
 		}
 	}
 
-	if counts["target"] != 1 || counts["detection"] != 3 || counts["finding"] != 12 || counts["summary"] != 1 {
-		t.Errorf("event counts = %v, want target=1 detection=3 finding=12 summary=1", counts)
+	if counts["target"] != 1 || counts["detection"] != 3 || counts["finding"] != 12 || counts["alert"] != 4 || counts["summary"] != 1 {
+		t.Errorf("event counts = %v, want target=1 detection=3 finding=12 alert=4 summary=1", counts)
+	}
+	if len(alerts) != 4 {
+		t.Fatalf("got %d alert events, want 4", len(alerts))
+	}
+	alertURLs := map[string]scanner.Alert{}
+	for _, a := range alerts {
+		if a.Kind != scanner.AlertSensitive || a.Target != target || a.Status != 200 || !strings.Contains(a.Reason, "accessible (HTTP 200)") {
+			t.Errorf("unexpected alert event: %+v", a)
+		}
+		alertURLs[a.URL] = a
+	}
+	for _, wantURL := range []string{target + "web.config", target + "global.asax", target + "administrator/secret.config", target + "administrator/backupfiles/database_backup.bak"} {
+		if _, ok := alertURLs[wantURL]; !ok {
+			t.Errorf("missing sensitive alert for %s (got %v)", wantURL, alertURLs)
+		}
 	}
 	if !foundWeb {
 		t.Fatal("WEB~1.CON finding event not emitted")
@@ -524,6 +610,11 @@ func TestCLIJSON(t *testing.T) {
 		Resolved: true,
 		FullName: "web.config",
 		FullURL:  target + "web.config",
+
+		Sensitive:       true,
+		SensitiveReason: "sensitive extension .config",
+		Accessible:      true,
+		HTTPStatus:      200,
 	}
 	if webFinding.Finding != wantFinding {
 		t.Errorf("WEB~1.CON finding =\n%+v\nwant\n%+v", webFinding.Finding, wantFinding)
@@ -536,8 +627,8 @@ func TestCLIJSON(t *testing.T) {
 	}
 
 	sum := summaryEv.Summary
-	if sum.Targets != 1 || sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Findings != 12 ||
-		sum.Files != 10 || sum.Dirs != 2 || sum.Resolved != 12 || sum.Errors != 0 {
+	if sum.Targets != 1 || sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Skipped != 0 || sum.Findings != 12 ||
+		sum.Files != 10 || sum.Dirs != 2 || sum.Resolved != 12 || sum.Sensitive != 4 || sum.Alerts != 4 || sum.Errors != 0 {
 		t.Errorf("summary = %+v", sum)
 	}
 	if sum.Requests != mock.RequestCount() {
@@ -555,16 +646,22 @@ func TestCLIJSONQuietOutputFile(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
 	lines := nonEmptyLines(out)
-	if len(lines) != 12 {
-		t.Fatalf("quiet JSON lines = %d, want 12 findings only:\n%s", len(lines), out)
+	if len(lines) != 16 {
+		t.Fatalf("quiet JSON lines = %d, want 12 findings + 4 alerts:\n%s", len(lines), out)
 	}
+	typeCounts := map[string]int{}
 	for _, ln := range lines {
 		var probe struct {
 			Type string `json:"type"`
 		}
-		if err := json.Unmarshal([]byte(ln), &probe); err != nil || probe.Type != "finding" {
-			t.Errorf("expected finding event, got %q (err=%v)", ln, err)
+		if err := json.Unmarshal([]byte(ln), &probe); err != nil {
+			t.Errorf("invalid JSON event %q (err=%v)", ln, err)
+			continue
 		}
+		typeCounts[probe.Type]++
+	}
+	if typeCounts["finding"] != 12 || typeCounts["alert"] != 4 || len(typeCounts) != 2 {
+		t.Errorf("quiet JSON event types = %v, want finding=12 alert=4 only", typeCounts)
 	}
 	data, err := os.ReadFile(outFile)
 	if err != nil {
@@ -619,7 +716,7 @@ func TestCLIPatchedTarget(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	for _, want := range []string{"[-] Not vulnerable", "targets=1 vulnerable=0 findings=0"} {
+	for _, want := range []string{"[-] Ignoring target", "targets=1 vulnerable=0 skipped=1 findings=0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -641,8 +738,8 @@ func TestCLITargetFile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
-	if got := len(nonEmptyLines(out)); got != 12 {
-		t.Errorf("findings from @file target = %d, want 12:\n%s", got, out)
+	if fl, al := findingLines(out), alertLines(out); len(fl) != 12 || len(al) != 4 {
+		t.Errorf("findings/alerts from @file target = %d/%d, want 12/4:\n%s", len(fl), len(al), out)
 	}
 }
 
@@ -706,7 +803,7 @@ func TestCLIAutocompleteOptionalMode(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("-r -q URL: exit code = %d, stderr=%q", code, errOut)
 	}
-	if got := len(nonEmptyLines(out)); got != 12 {
+	if got := len(findingLines(out)); got != 12 {
 		t.Errorf("-r -q URL: finding lines = %d, want 12", got)
 	}
 	if !strings.Contains(out, "web.config") {
@@ -755,7 +852,7 @@ func TestCLIAddURLAndListFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("-l: exit code = %d, stderr=%q", code, errOut)
 	}
-	if got := len(nonEmptyLines(out)); got != 12 {
+	if got := len(findingLines(out)); got != 12 {
 		t.Errorf("-l findings = %d, want 12", got)
 	}
 
@@ -875,7 +972,7 @@ func TestCLIUnreachable(t *testing.T) {
 	if !strings.Contains(out, "unreachable") {
 		t.Errorf("output missing unreachable notice:\n%s", out)
 	}
-	if !strings.Contains(out, "vulnerable=0 findings=0") {
+	if !strings.Contains(out, "vulnerable=0 skipped=0 findings=0") {
 		t.Errorf("output missing summary:\n%s", out)
 	}
 }
@@ -927,6 +1024,150 @@ func TestStyledPattern(t *testing.T) {
 	if col != plain || plain != "WEB~1.CON?" {
 		t.Errorf("style off: col=%q plain=%q", col, plain)
 	}
+}
+
+// startSOCKS5Proxy starts a minimal no-auth SOCKS5 CONNECT proxy for tests
+// (used as a stand-in for Tor).
+func startSOCKS5Proxy(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveSOCKS5(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func serveSOCKS5(c net.Conn) {
+	defer c.Close()
+	buf := make([]byte, 300)
+
+	// Greeting: VER, NMETHODS, METHODS → no-auth accepted.
+	if _, err := io.ReadFull(c, buf[:2]); err != nil || buf[0] != 5 {
+		return
+	}
+	if _, err := io.ReadFull(c, buf[:int(buf[1])]); err != nil {
+		return
+	}
+	if _, err := c.Write([]byte{5, 0}); err != nil {
+		return
+	}
+
+	// Request: VER, CMD=CONNECT, RSV, ATYP + address + port.
+	if _, err := io.ReadFull(c, buf[:4]); err != nil || buf[0] != 5 || buf[1] != 1 {
+		return
+	}
+	var host string
+	switch buf[3] {
+	case 1: // IPv4
+		if _, err := io.ReadFull(c, buf[:4]); err != nil {
+			return
+		}
+		host = net.IP(buf[:4]).String()
+	case 3: // domain name
+		if _, err := io.ReadFull(c, buf[:1]); err != nil {
+			return
+		}
+		l := int(buf[0])
+		if _, err := io.ReadFull(c, buf[:l]); err != nil {
+			return
+		}
+		host = string(buf[:l])
+	case 4: // IPv6
+		if _, err := io.ReadFull(c, buf[:16]); err != nil {
+			return
+		}
+		host = net.IP(buf[:16]).String()
+	default:
+		return
+	}
+	if _, err := io.ReadFull(c, buf[:2]); err != nil {
+		return
+	}
+	port := int(buf[0])<<8 | int(buf[1])
+
+	up, err := net.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		_, _ = c.Write([]byte{5, 1, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer up.Close()
+	if _, err := c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+	<-done
+}
+
+func TestCLITorFlags(t *testing.T) {
+	_, base := startMock(t, false)
+	socksAddr := startSOCKS5Proxy(t)
+
+	// --tor --tor-proxy routes scanning through the SOCKS5 proxy.
+	code, out, errOut := runCLI(base, "--tor", "--tor-proxy", socksAddr, "--json")
+	if code != 0 {
+		t.Fatalf("--tor: exit code = %d, stderr=%q", code, errOut)
+	}
+	lines := nonEmptyLines(out)
+	var sum struct {
+		Type string `json:"type"`
+		scanner.Summary
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.Targets != 1 || sum.Vulnerable != 1 || sum.Findings != 12 || sum.Resolved != 11 || sum.Skipped != 0 {
+		t.Errorf("--tor summary = %+v", sum.Summary)
+	}
+
+	// --tor-proxy alone implies --tor.
+	code, out, errOut = runCLI(base, "--tor-proxy", socksAddr, "-q", "--no-color")
+	if code != 0 || len(findingLines(out)) != 12 {
+		t.Errorf("--tor-proxy alone: code=%d stderr=%q finding lines=%d", code, errOut, len(findingLines(out)))
+	}
+
+	// --proxy and --tor cannot be combined.
+	code, _, errOut = runCLI(base, "--proxy", "http://127.0.0.1:8080", "--tor")
+	if code != 2 || !strings.Contains(errOut, "--proxy and --tor cannot be used together") {
+		t.Errorf("--proxy + --tor: code=%d stderr=%q", code, errOut)
+	}
+
+	// A dead Tor endpoint produces an actionable hint, no retry delay.
+	code, out, errOut = runCLI(base, "--tor", "--tor-proxy", "127.0.0.1:1", "-t", "1", "--retries", "0", "--no-color")
+	if code != 1 || !strings.Contains(out, "SOCKS5/Tor proxy") {
+		t.Errorf("dead tor proxy: code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func findingLines(out string) []string {
+	var res []string
+	for _, ln := range nonEmptyLines(out) {
+		if strings.HasPrefix(ln, "  [FILE] ") || strings.HasPrefix(ln, "  [DIR]  ") {
+			res = append(res, ln)
+		}
+	}
+	return res
+}
+
+func alertLines(out string) []string {
+	var res []string
+	for _, ln := range nonEmptyLines(out) {
+		if strings.HasPrefix(ln, "[!] Sensitive http") || strings.HasPrefix(ln, "[!] Interesting http") {
+			res = append(res, ln)
+		}
+	}
+	return res
 }
 
 func nonEmptyLines(s string) []string {
