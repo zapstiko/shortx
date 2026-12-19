@@ -64,17 +64,6 @@ are statically linked (`CGO_ENABLED=0`).
 Download the latest archive for your OS/architecture from the
 [Releases](https://github.com/zapstiko/shortx/releases) page.
 
-### With Go
-
-```bash
-go install github.com/zapstiko/shortx@main
-```
-
-> Note: `@latest` / `@v1.0.0` cannot be used for this module because the public
-> Go module proxy permanently cached a different module under
-> `github.com/zapstiko/shortx@v1.0.0` from an earlier, deleted repository. The
-> `@main` query installs the current code from the default branch.
-
 ### From source
 
 ```bash
