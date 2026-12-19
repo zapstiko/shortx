@@ -128,8 +128,8 @@ shortx https://target.example/ -k -H "Host: target.example" -b "SESSION=abc123"
 shortx -a https://target.example/ -a https://target.example/app/
 shortx -l targets.txt --json -o results.ndjson
 
-# Add your own candidate filenames and print resolved full URLs
-shortx https://target.example/ -w custom-names.txt -F
+# Add your own candidate filenames (resolved full URLs are shown by default)
+shortx https://target.example/ -w custom-names.txt
 
 # Update ShortX itself to the latest GitHub release
 shortx --update
@@ -152,20 +152,20 @@ by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0
 [+] Vulnerable  method=OPTIONS suffix=/ tildes=~1 match=200 nomatch=404
-  [DIR]  /ADMINI?~1/  ->  administrator/
-  [FILE] /README?~1  ->  readmefile
-  [FILE] /WEB~1.CON?  ->  web.config
-  [FILE] /TEST~1.SOA?  ->  test.soap
-  [FILE] /MOBILE?~1.ASP?  ->  mobile.aspx
-  [FILE] /REDIRE?~1.ASP?  ->  redirect.aspx
-  [FILE] /IISSTA?~1.HTM?  ->  iisstart.html
-  [FILE] /DEFAUL?~1.ASP?  ->  default.aspx
-  [FILE] /GLOBAL?~1.ASA?  ->  global.asax
+  [DIR]  /ADMINI?~1/  ->  http://target.example/administrator/
+  [FILE] /README?~1  ->  http://target.example/readmefile
+  [FILE] /WEB~1.CON?  ->  http://target.example/web.config
+  [FILE] /TEST~1.SOA?  ->  http://target.example/test.soap
+  [FILE] /MOBILE?~1.ASP?  ->  http://target.example/mobile.aspx
+  [FILE] /REDIRE?~1.ASP?  ->  http://target.example/redirect.aspx
+  [FILE] /IISSTA?~1.HTM?  ->  http://target.example/iisstart.html
+  [FILE] /DEFAUL?~1.ASP?  ->  http://target.example/default.aspx
+  [FILE] /GLOBAL?~1.ASA?  ->  http://target.example/global.asax
 [*] Scanning /administrator/ (method=OPTIONS, tildes=~1)
-  [DIR]  /administrator/BACKUP?~1/  ->  backupfiles/
-  [FILE] /administrator/SECRET?~1.CON?  ->  secret.config
+  [DIR]  /administrator/BACKUP?~1/  ->  http://target.example/administrator/backupfiles/
+  [FILE] /administrator/SECRET?~1.CON?  ->  http://target.example/administrator/secret.config
 [*] Scanning /administrator/backupfiles/ (method=OPTIONS, tildes=~1)
-  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  database_backup.bak
+  [FILE] /administrator/backupfiles/DATABA?~1.BAK?  ->  http://target.example/administrator/backupfiles/database_backup.bak
 
 [*] Finished in 0.04s · targets=1 vulnerable=1 findings=12 (files=10 dirs=2 resolved=12) requests=1541 retries=0 errors=0
 ```
@@ -183,8 +183,9 @@ How to read the results:
 - A `?` in the displayed name marks uncertainty because the 8.3 limit was
   reached: in `DEFAUL?~1.ASP?` the real filename starts with `DEFAUL` and the
   real extension starts with `ASP` (for example `default.aspx`).
-- `-> name` is the resolved full name; it is only shown after the candidate was
-  confirmed to exist on the server.
+- `-> URL` is the resolved full URL, shown by default; it only appears after the
+  candidate was confirmed to exist on the server. Use `--no-full-url` to print
+  bare resolved names instead.
 
 ## How it works
 
@@ -311,7 +312,6 @@ characters following a percent sign can produce false positives; add it with
 | `-r, --autocomplete [MODE]` | `auto`, `method`, `status` or `none` (default `auto`). The mode may be omitted for `auto`, e.g. `shortx --autocomplete https://target.example/` |
 | `-w, --wordlist FILE` | Extra candidate long names, one per line (repeatable) |
 | `--no-builtin-wordlist` | Disable the embedded wordlist |
-| `-F, --full-url` | Print resolved full URLs instead of bare names |
 
 ### Output flags
 
@@ -321,6 +321,7 @@ characters following a percent sign can produce false positives; add it with
 | `--json` | Shorthand for `--format json` |
 | `-o, --output FILE` | Also write results to `FILE` (same format, no ANSI colors) |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR` and non-TTY output) |
+| `--no-full-url` | Print bare resolved names instead of full URLs (full URLs are the default) |
 | `-q, --quiet` | Only print findings |
 | `-v, --verbose` | Debug information; `-vv` also logs every HTTP request |
 

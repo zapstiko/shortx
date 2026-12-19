@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -210,7 +211,7 @@ func TestCLIHelpAndVersion(t *testing.T) {
 			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") ||
 			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") ||
 			!strings.Contains(out, "-a, --add-url URL") || !strings.Contains(out, "-l, --list FILE") ||
-			!strings.Contains(out, "-r, --autocomplete [MODE]") {
+			!strings.Contains(out, "-r, --autocomplete [MODE]") || !strings.Contains(out, "--no-full-url") {
 			t.Errorf("%v: code=%d", args, code)
 		}
 		if strings.Contains(out, "COMMANDS") {
@@ -342,6 +343,8 @@ func TestCLIHumanScan(t *testing.T) {
 		"╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝",
 		"ShortX v" + version.Version + " · IIS 8.3 short filename enumeration",
 		"by Abu Raihan Biswas (@zapstiko) · for authorized testing only",
+		"[FILE] /WEB~1.CON?  ->  " + base + "/web.config",
+		"[DIR]  /ADMINI?~1/  ->  " + base + "/administrator/",
 		"[*] Target",
 		"Microsoft-IIS/10.0",
 		"[+] Vulnerable",
@@ -375,13 +378,14 @@ func TestCLIHumanScan(t *testing.T) {
 	}
 }
 
-func TestCLIFullURLFlag(t *testing.T) {
+func TestCLIFullURLDefault(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)
 
-	code, out, _ := runCLI(base, "-w", wl, "-qF")
+	// Full URLs are shown by default, without -F/--full-url.
+	code, out, errOut := runCLI(base, "-w", wl, "-q", "--no-color")
 	if code != 0 {
-		t.Fatalf("exit code = %d", code)
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
 	}
 	lines := nonEmptyLines(out)
 	if len(lines) != 12 {
@@ -391,12 +395,49 @@ func TestCLIFullURLFlag(t *testing.T) {
 		if !strings.HasPrefix(ln, "  [FILE] ") && !strings.HasPrefix(ln, "  [DIR]  ") {
 			t.Errorf("unexpected non-finding line in quiet mode: %q", ln)
 		}
+		if !strings.Contains(ln, "  ->  "+base+"/") {
+			t.Errorf("default finding line should show the resolved full URL: %q", ln)
+		}
 	}
-	if !strings.Contains(out, base+"/web.config") {
-		t.Errorf("expected resolved full URL in output:\n%s", out)
+	for _, want := range []string{
+		"->  " + base + "/administrator/",
+		"->  " + base + "/web.config",
+		"->  " + base + "/default.aspx",
+		"->  " + base + "/administrator/backupfiles/",
+		"->  " + base + "/administrator/backupfiles/database_backup.bak",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("default output missing resolved full URL %q:\n%s", want, out)
+		}
 	}
-	if !strings.Contains(out, base+"/administrator/backupfiles/database_backup.bak") {
-		t.Errorf("expected nested resolved full URL in output:\n%s", out)
+
+	// -F/--full-url is still accepted (compatibility) and behaves the same.
+	// Finding order is nondeterministic because requests run concurrently, so
+	// compare sorted line sets.
+	sortedLines := func(s string) string {
+		ls := nonEmptyLines(s)
+		sort.Strings(ls)
+		return strings.Join(ls, "\n")
+	}
+	for _, flag := range []string{"-F", "--full-url"} {
+		code, out2, _ := runCLI(base, "-w", wl, "-q", flag, "--no-color")
+		if code != 0 || sortedLines(out2) != sortedLines(out) {
+			t.Errorf("%s: output differs from default full-URL output (code=%d)", flag, code)
+		}
+	}
+
+	// --no-full-url restores bare resolved names.
+	code, out, _ = runCLI(base, "-w", wl, "-q", "--no-full-url", "--no-color")
+	if code != 0 {
+		t.Fatalf("--no-full-url: exit code = %d", code)
+	}
+	if strings.Contains(out, "http://") {
+		t.Errorf("--no-full-url output should not contain URLs:\n%s", out)
+	}
+	for _, want := range []string{"->  web.config", "->  administrator/", "->  database_backup.bak"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--no-full-url output missing %q:\n%s", want, out)
+		}
 	}
 }
 

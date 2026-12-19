@@ -65,6 +65,7 @@ func defaultConfig() config {
 		depth:        scanner.DefaultMaxDepth,
 		autocomplete: scanner.AutocompleteAuto,
 		format:       "human",
+		fullURL:      true,
 	}
 }
 
@@ -347,7 +348,10 @@ func flagDefs(c *config) []*flagDef {
 		{long: "autocomplete", short: "r", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: autocompleteFlag(&c.autocomplete), optValue: true, acceptNext: acceptAutocompleteValue},
 		{long: "wordlist", short: "w", arg: "FILE", usage: "extra wordlist of candidate long names (repeatable)", set: sliceFlag(&c.wordlists)},
 		{long: "no-builtin-wordlist", usage: "disable the embedded wordlist", set: boolFlag(&c.noBuiltin)},
-		{long: "full-url", short: "F", usage: "print resolved full URLs instead of bare names", set: boolFlag(&c.fullURL)},
+		// --full-url is accepted for backwards compatibility; full URLs are
+		// shown by default (see --no-full-url).
+		{long: "full-url", short: "F", usage: "print resolved full URLs (default)", set: boolFlag(&c.fullURL)},
+		{long: "no-full-url", usage: "print bare resolved names instead of full URLs", set: negBoolFlag(&c.fullURL)},
 
 		// Output.
 		{long: "format", arg: "FORMAT", usage: "output format: human or json (NDJSON events)", set: stringFlag(&c.format)},
@@ -404,13 +408,13 @@ LONG-NAME RESOLUTION
   -r, --autocomplete [MODE]   auto, method, status or none (default auto)
   -w, --wordlist FILE         extra wordlist of candidate long names (repeatable)
       --no-builtin-wordlist   disable the embedded wordlist
-  -F, --full-url              print resolved full URLs instead of bare names
 
 OUTPUT
       --format FORMAT         human or json (NDJSON events) (default human)
       --json                  shorthand for --format json
   -o, --output FILE           write results to FILE (same format, without colors)
       --no-color              disable ANSI colors
+      --no-full-url           print bare resolved names instead of full URLs
   -q, --quiet                 only print findings
   -v, --verbose               show debug information (-vv adds per-request tracing)
 

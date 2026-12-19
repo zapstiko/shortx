@@ -165,6 +165,19 @@ func countFlag(dst *int) func(string) error {
 	}
 }
 
+// negBoolFlag sets *dst to the opposite of the parsed boolean, for flags such
+// as --no-full-url that turn off a default-on behaviour.
+func negBoolFlag(dst *bool) func(string) error {
+	return func(v string) error {
+		b, err := parseBool(v)
+		if err != nil {
+			return err
+		}
+		*dst = !b
+		return nil
+	}
+}
+
 func stringFlag(dst *string) func(string) error {
 	return func(v string) error {
 		*dst = v
