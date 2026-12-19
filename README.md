@@ -134,13 +134,15 @@ shortx --update
 
 ```text
 $ shortx -w extra.txt http://target.example/
-  ███████  ██   ██   ██████   ██████   ████████  ██   ██
-  ██       ██   ██  ██    ██  ██   ██     ██      ██ ██
-  ███████  ███████  ██    ██  ██████      ██       ███
-       ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
-  ███████  ██   ██   ██████   ██   ██     ██     ██   ██
-  ShortX v1.0.4 · IIS 8.3 short filename enumeration
-  by Abu Raihan Biswas (@zapstiko) · for authorized testing only
+███████╗██╗  ██╗ ██████╗ ██████╗ ████████╗██╗  ██╗
+██╔════╝██║  ██║██╔═══██╗██╔══██╗╚══██╔══╝╚██╗██╔╝
+███████╗███████║██║   ██║██████╔╝   ██║    ╚███╔╝
+╚════██║██╔══██║██║   ██║██╔══██╗   ██║    ██╔██╗
+███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
+╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
+
+ShortX v1.0.5 · IIS 8.3 short filename enumeration
+by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0

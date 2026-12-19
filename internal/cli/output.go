@@ -14,11 +14,14 @@ import (
 )
 
 // bannerArt is the block letter "SHORTX" logo printed in human mode.
-const bannerArt = `  ███████  ██   ██   ██████   ██████   ████████  ██   ██
-  ██       ██   ██  ██    ██  ██   ██     ██      ██ ██
-  ███████  ███████  ██    ██  ██████      ██       ███
-       ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
-  ███████  ██   ██   ██████   ██   ██     ██     ██   ██`
+// bannerArt is the "ANSI Shadow" block-letter SHORTX logo printed in human mode.
+const bannerArt = `███████╗██╗  ██╗ ██████╗ ██████╗ ████████╗██╗  ██╗
+██╔════╝██║  ██║██╔═══██╗██╔══██╗╚══██╔══╝╚██╗██╔╝
+███████╗███████║██║   ██║██████╔╝   ██║    ╚███╔╝
+╚════██║██╔══██║██║   ██║██╔══██╗   ██║    ██╔██╗
+███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
+╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
+`
 
 const (
 	ansiReset  = "\x1b[0m"
@@ -34,6 +37,11 @@ const (
 	ansiBGreen = "92"
 	ansiBMag   = "95"
 	ansiBBlue  = "94"
+
+	// 256-color codes used by the banner: a vivid blue logo and a lighter
+	// blue for the author name.
+	ansiLogoBlue   = "38;5;69"
+	ansiAuthorBlue = "38;5;75"
 )
 
 type style struct{ on bool }
@@ -195,22 +203,24 @@ type evSummary struct {
 	scanner.Summary
 }
 
-// printBanner prints the ASCII logo and tagline in human mode.
+// printBanner prints the ASCII logo and taglines in human mode.
 func (r *reporter) printBanner() {
 	if r.json || r.cfg.quiet {
 		return
 	}
 	for _, ln := range strings.Split(bannerArt, "\n") {
-		r.line(true, r.st.paint(ansiBBlue+";1", ln), ln)
+		r.line(true, r.st.paint(ansiLogoBlue, ln), ln)
 	}
-	tag := "  " + version.String() + " · IIS 8.3 short filename enumeration"
-	tagCol := "  " + r.st.paint(ansiBold, version.String()) +
+
+	// Version and purpose, then the author credit.
+	tag := "ShortX v" + version.Version + " · IIS 8.3 short filename enumeration"
+	tagCol := r.st.paint(ansiBold, "ShortX v"+version.Version) +
 		r.st.paint(ansiDim, " · IIS 8.3 short filename enumeration")
 	r.line(true, tagCol, tag)
 
-	by := "  by " + version.Author + " · for authorized testing only"
-	byCol := "  " + r.st.paint(ansiDim, "by ") +
-		r.st.paint(ansiBCyan+";1", version.Author) +
+	by := "by " + version.Author + " · for authorized testing only"
+	byCol := r.st.paint(ansiDim, "by ") +
+		r.st.paint(ansiAuthorBlue+";1", version.Author) +
 		r.st.paint(ansiDim, " · for authorized testing only")
 	r.line(true, byCol, by)
 	r.line(true, "", "")

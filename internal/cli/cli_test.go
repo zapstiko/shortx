@@ -238,6 +238,8 @@ func TestCLIHumanScan(t *testing.T) {
 	}
 
 	for _, want := range []string{
+		"███████╗██╗  ██╗ ██████╗ ██████╗ ████████╗██╗  ██╗",
+		"╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝",
 		"ShortX v" + version.Version + " · IIS 8.3 short filename enumeration",
 		"by Abu Raihan Biswas (@zapstiko) · for authorized testing only",
 		"[*] Target",
