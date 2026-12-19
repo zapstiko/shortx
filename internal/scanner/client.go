@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -289,8 +290,9 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 			}
 			return nil, err, false
 		}
+		msg := strings.ToLower(err.Error())
 		if c.proxyURL != "" && strings.HasPrefix(strings.ToLower(c.proxyURL), "socks") &&
-			strings.Contains(strings.ToLower(err.Error()), "connection refused") {
+			(errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")) {
 			host := c.proxyURL
 			if u, perr := url.Parse(c.proxyURL); perr == nil && u.Host != "" {
 				host = u.Host
