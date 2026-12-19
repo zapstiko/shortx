@@ -10,28 +10,45 @@ import (
 //go:embed wordlist.txt
 var builtinWordlist string
 
+//go:embed extensions.txt
+var extensionList string
+
 // wordCandidate is a long filename that produces an 8.3 short name.
 type wordCandidate struct {
 	Name     string // long filename, e.g. "web.config"
 	ShortExt string // upper-case short extension without dot, max 3 chars
 }
 
-// wordIndex maps possible short filename parts to long filename candidates.
-type wordIndex struct {
-	byBase map[string][]wordCandidate
-	seen   map[string]bool
-	count  int
+// extOption is one built-in file extension used for name mixing.
+type extOption struct {
+	Ext   string // lower-case extension without dot, e.g. "aspx"
+	Short string // 8.3 short extension part (upper-case, max 3 chars), e.g. "ASP"
 }
 
-// loadWordIndex builds the candidate index from the embedded wordlist and any
-// extra user supplied wordlists.
+// wordIndex maps possible short filename parts to long filename candidates.
+type wordIndex struct {
+	byBase   map[string][]wordCandidate
+	stems    map[string][]string // short 8.3 base -> filename stems (insertion order)
+	exts     []extOption         // built-in IIS extensions in priority order
+	seen     map[string]bool
+	stemSeen map[string]bool
+	extSeen  map[string]bool
+	count    int
+}
+
+// loadWordIndex builds the candidate index from the embedded wordlist, the
+// built-in IIS extension list and any extra user supplied wordlists.
 func loadWordIndex(extraPaths []string, includeBuiltin bool) (*wordIndex, error) {
 	idx := &wordIndex{
-		byBase: make(map[string][]wordCandidate),
-		seen:   make(map[string]bool),
+		byBase:   make(map[string][]wordCandidate),
+		stems:    make(map[string][]string),
+		seen:     make(map[string]bool),
+		stemSeen: make(map[string]bool),
+		extSeen:  make(map[string]bool),
 	}
 	if includeBuiltin {
 		idx.addText(builtinWordlist)
+		idx.addExtensions(extensionList)
 	}
 	for _, p := range extraPaths {
 		data, err := os.ReadFile(p)
@@ -68,6 +85,11 @@ func (idx *wordIndex) addWord(raw string) {
 	if !ok {
 		return
 	}
+	// Every wordlist entry contributes its filename stem for extension mixing,
+	// including names that already fit in 8.3 format (for example
+	// "index.html" provides the stem "index" which can be combined with
+	// "aspx" into "index.aspx").
+	idx.addStem(base)
 	shortBase, shortExt, needed, ok := shortNameParts(base, ext)
 	if !ok || !needed || shortBase == "" {
 		// The name already fits in 8.3 format, so Windows never creates a
@@ -77,6 +99,76 @@ func (idx *wordIndex) addWord(raw string) {
 	idx.seen[lower] = true
 	idx.byBase[shortBase] = append(idx.byBase[shortBase], wordCandidate{Name: name, ShortExt: shortExt})
 	idx.count++
+}
+
+// stemKey returns the 8.3 filename part that any "stem.extension" combination
+// would produce, or false when the stem contains characters that cannot appear
+// in a filename.
+func stemKey(base string) (string, bool) {
+	ub := strings.ToUpper(base)
+	if ub == "" || hasInvalidWinChars(ub) {
+		return "", false
+	}
+	tb := shortReplacer.Replace(ub)
+	if tb == "" {
+		return "", false
+	}
+	if len(tb) > 6 {
+		tb = tb[:6]
+	}
+	return tb, true
+}
+
+// addStem records a filename stem (a wordlist entry without its extension)
+// under the 8.3 short base it would produce.
+func (idx *wordIndex) addStem(base string) {
+	key, ok := stemKey(base)
+	if !ok {
+		return
+	}
+	if idx.stems == nil {
+		idx.stems = make(map[string][]string)
+	}
+	if idx.stemSeen == nil {
+		idx.stemSeen = make(map[string]bool)
+	}
+	dedupe := key + "\x00" + strings.ToLower(base)
+	if idx.stemSeen[dedupe] {
+		return
+	}
+	idx.stemSeen[dedupe] = true
+	idx.stems[key] = append(idx.stems[key], base)
+}
+
+// addExtensions parses a built-in extension list: one lower-case extension per
+// line without the leading dot; blank lines and # comments are ignored.
+func (idx *wordIndex) addExtensions(text string) {
+	if idx.extSeen == nil {
+		idx.extSeen = make(map[string]bool)
+	}
+	text = strings.TrimPrefix(text, "\ufeff")
+	for _, line := range strings.Split(text, "\n") {
+		e := strings.TrimSpace(line)
+		if e == "" || strings.HasPrefix(e, "#") {
+			continue
+		}
+		e = strings.ToLower(strings.TrimPrefix(e, "."))
+		if e == "" || !isASCII(e) || strings.ContainsAny(e, " \t./\\") || hasInvalidWinChars(strings.ToUpper(e)) {
+			continue
+		}
+		if idx.extSeen[e] {
+			continue
+		}
+		short := shortReplacer.Replace(strings.ToUpper(e))
+		if short == "" {
+			continue
+		}
+		if len(short) > 3 {
+			short = short[:3]
+		}
+		idx.extSeen[e] = true
+		idx.exts = append(idx.exts, extOption{Ext: e, Short: short})
+	}
 }
 
 // normalizeWord reduces a raw wordlist line to a bare filename: comments,
@@ -194,6 +286,44 @@ func (idx *wordIndex) candidates(filePart, extPart string) []wordCandidate {
 	for _, c := range list {
 		if strings.HasPrefix(c.ShortExt, want) {
 			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// candidatesWithExtensions returns the direct wordlist candidates for a short
+// name and, for findings with an extension, additional candidates created by
+// combining matching filename stems with the built-in IIS extensions whose 8.3
+// short form matches the discovered extension part. For example, a finding of
+// TEST~1.SOA can yield "test.soap" even when only the stem "test" is in the
+// wordlist.
+func (idx *wordIndex) candidatesWithExtensions(filePart, extPart string) []wordCandidate {
+	base := idx.candidates(filePart, extPart)
+	if extPart == "" || len(idx.exts) == 0 {
+		return base
+	}
+	stems := idx.stems[strings.ToUpper(filePart)]
+	if len(stems) == 0 {
+		return base
+	}
+	wantExt := strings.ToUpper(strings.TrimPrefix(extPart, "."))
+	seen := make(map[string]bool, len(base)+len(stems)*2)
+	for _, c := range base {
+		seen[strings.ToLower(c.Name)] = true
+	}
+	out := base
+	for _, stem := range stems {
+		for _, ext := range idx.exts {
+			if !strings.HasPrefix(ext.Short, wantExt) {
+				continue
+			}
+			name := stem + "." + ext.Ext
+			lower := strings.ToLower(name)
+			if seen[lower] {
+				continue
+			}
+			seen[lower] = true
+			out = append(out, wordCandidate{Name: name, ShortExt: ext.Short})
 		}
 	}
 	return out

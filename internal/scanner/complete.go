@@ -18,7 +18,7 @@ const invalidMethod = "_"
 // possible long filenames from the wordlist. Candidates are verified against
 // the server before being accepted.
 func (s *Scanner) resolveName(ctx context.Context, d *dirScan, file, ext string) (string, bool) {
-	cands := s.index.candidates(file, ext)
+	cands := s.index.candidatesWithExtensions(file, ext)
 	if len(cands) == 0 {
 		return "", false
 	}

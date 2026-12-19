@@ -41,8 +41,10 @@ are statically linked (`CGO_ENABLED=0`).
   recursively scans discovered directories (configurable depth).
 - **Long-name resolution** — maps short names back to full filenames using a
   built-in wordlist (24,000+ usable candidates covering common IIS / ASP.NET
-  files, directories, backups and admin paths), extra custom wordlists, and an
-  existence oracle (`_` HTTP method `405` check, or status-code comparison).
+  files, directories, backups and admin paths), extra custom wordlists, an
+  existence oracle (`_` HTTP method `405` check, or status-code comparison),
+  and **extension mixing** against 220+ IIS file extensions (for example stem
+  `test` + `soap` → `test.soap`).
 - **Multiple targets** — pass URLs as arguments, with `-u/--url` or
   `-a/--add-url`, or load them from files with `-l/--list` or `@targets.txt`.
 - **Flexible output** — colored human-readable output, NDJSON event stream
@@ -146,7 +148,7 @@ $ shortx -w extra.txt http://target.example/
 ███████║██║  ██║╚██████╔╝██║  ██║   ██║   ██╔╝ ██╗
 ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝
 
-ShortX v1.0.0 · IIS 8.3 short filename enumeration
+ShortX v1.1.0 · IIS 8.3 short filename enumeration
 by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
@@ -229,8 +231,11 @@ ShortX follows a four-stage process:
 
 4. **Long-name resolution.** For each finding, the wordlist index yields
    candidates whose Windows 8.3 name matches the discovered short name (same
-   filename prefix and extension prefix). Each candidate is verified on the
-   server:
+   filename prefix and extension prefix). For findings with an extension,
+   filename stems from the wordlist are also combined with every built-in IIS
+   extension whose 8.3 short form matches the discovered extension part
+   (extension mixing, e.g. `TEST~1.SOA` + stem `test` → `test.soap`). Each
+   candidate is verified on the server:
    - `method` mode sends the unregistered `_` HTTP method; IIS answers
      `405 Method Not Allowed` for existing paths and `404` otherwise.
    - `status` mode compares the response against random non-existent paths that
@@ -311,7 +316,7 @@ characters following a percent sign can produce false positives; add it with
 | --- | --- |
 | `-r, --autocomplete [MODE]` | `auto`, `method`, `status` or `none` (default `auto`). The mode may be omitted for `auto`, e.g. `shortx --autocomplete https://target.example/` |
 | `-w, --wordlist FILE` | Extra candidate long names, one per line (repeatable) |
-| `--no-builtin-wordlist` | Disable the embedded wordlist |
+| `--no-builtin-wordlist` | Disable the embedded wordlist and IIS extension list |
 
 ### Output flags
 
@@ -361,6 +366,19 @@ Candidates that already fit in 8.3 format are skipped automatically because
 Windows never generates tilde aliases for them, and entries are de-duplicated
 case-insensitively.
 
+### Extension mixing
+
+ShortX also embeds a list of 220+ IIS / web file extensions
+(`internal/scanner/extensions.txt`: `aspx`, `asp`, `ashx`, `asmx`, `asax`,
+`ascx`, `config`, `svc`, `cshtml`, `soap`, `bak`, `html`, `php`, `zip`, …). For
+findings that include an extension part, filename stems from the wordlists are
+combined with every extension whose 8.3 short form matches the discovered
+extension (for example `TEST~1.SOA` with stem `test` → `test.soap`,
+`REDIRE~1.ASP` with stem `redirect` → `redirect.aspx`), and each candidate is
+verified on the server. This resolves files whose exact long filename is not in
+the wordlist. Stems still come from the wordlists, so `--no-builtin-wordlist`
+without `-w` disables mixing as well.
+
 A custom wordlist is a plain text file with one candidate filename or directory
 name per line, for example:
 
@@ -375,7 +393,8 @@ Paths are reduced to their last element (trailing slashes are ignored), query
 strings and trailing dots are stripped, and names with invalid Windows
 characters or non-ASCII characters are ignored. Custom entries are appended
 after the built-in wordlist; use `--no-builtin-wordlist` to rely only on your
-list, or `-r none` to skip resolution entirely.
+list (this also disables extension mixing), or `-r none` to skip resolution
+entirely.
 
 Resolution caveats:
 
@@ -480,6 +499,7 @@ main.go                     entry point
 internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
 internal/scanner/wordlist.txt  embedded built-in wordlist (curated + extended)
+internal/scanner/extensions.txt  built-in IIS extension list for name mixing
 internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
@@ -490,7 +510,8 @@ The test suite includes end-to-end scans against the emulated IIS server in
 enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
-resolution modes, JSON/quiet/output-file behavior and CLI error handling.
+resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
+JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
 checksum verification, platform asset selection, Windows `.exe` archives,
 symlinked installs, unwritable directories, rate-limit errors and rollback-safe

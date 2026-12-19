@@ -646,6 +646,40 @@ func TestCLITargetFile(t *testing.T) {
 	}
 }
 
+func TestCLIExtensionMixingBuiltinOnly(t *testing.T) {
+	_, base := startMock(t, false)
+
+	// No -w wordlist: built-in stems mixed with built-in IIS extensions still
+	// resolve names like TEST~1.SOA -> test.soap.
+	code, out, errOut := runCLI(base, "--json")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
+	}
+	lines := nonEmptyLines(out)
+	var sum struct {
+		Type string `json:"type"`
+		scanner.Summary
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.Findings != 12 || sum.Resolved != 11 {
+		t.Errorf("summary findings/resolved = %d/%d, want 12/11", sum.Findings, sum.Resolved)
+	}
+	for _, want := range []string{
+		`"name":"TEST~1.SOA"`,
+		`"fullname":"test.soap"`,
+		`"fullname":"redirect.aspx"`,
+		`"fullname":"mobile.aspx"`,
+		`"fullname":"secret.config"`,
+		`"fullname":"database_backup.bak"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("JSON output missing %q", want)
+		}
+	}
+}
+
 func TestCLIAutocompleteOptionalMode(t *testing.T) {
 	_, base := startMock(t, false)
 	wl := writeExtraWordlist(t)

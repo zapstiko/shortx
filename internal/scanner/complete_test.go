@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,16 +28,16 @@ func newCompleteTestScanner(t *testing.T, mode string) *Scanner {
 // random .aspx paths with 403 while answering random .config paths with 404
 // must still resolve an existing web.config that returns 403.
 func TestAutocompleteStatusPerExtensionNegatives(t *testing.T) {
-	randomExt := regexp.MustCompile(`^/shortx_[0-9a-f]+(\.[A-Za-z0-9]+)?$`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/web.config":
 			w.WriteHeader(http.StatusForbidden) // exists, but access is denied
-		case r.URL.Path == "/default.aspx":
-			w.WriteHeader(http.StatusForbidden) // exists; random .aspx also 403 → indistinguishable
-		case randomExt.MatchString(r.URL.Path) && strings.HasSuffix(r.URL.Path, ".aspx"):
-			w.WriteHeader(http.StatusForbidden) // any unknown .aspx path is forbidden
-		case randomExt.MatchString(r.URL.Path) && strings.HasSuffix(r.URL.Path, ".config"):
+		case strings.HasSuffix(r.URL.Path, ".aspx"):
+			// Every .aspx path (existing or random, e.g. default.aspx or
+			// default.aspx.aspx) is forbidden, so status codes cannot tell
+			// existing names from non-existent ones.
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, ".config"):
 			w.WriteHeader(http.StatusNotFound) // unknown .config paths are plain 404
 		default:
 			w.WriteHeader(http.StatusNotFound)

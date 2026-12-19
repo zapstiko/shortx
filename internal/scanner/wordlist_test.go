@@ -376,3 +376,138 @@ func TestClientHeadersAndAuth(t *testing.T) {
 		t.Errorf("requests = %d, want 1", stats.requests.Load())
 	}
 }
+
+func TestExtensionList(t *testing.T) {
+	idx, err := loadWordIndex(nil, true)
+	if err != nil {
+		t.Fatalf("loadWordIndex: %v", err)
+	}
+	if len(idx.exts) < 100 {
+		t.Errorf("built-in extension list has only %d entries, want 100+", len(idx.exts))
+	}
+	wantShort := map[string]string{
+		"aspx": "ASP", "asp": "ASP", "ashx": "ASH", "asmx": "ASM", "asax": "ASA",
+		"config": "CON", "soap": "SOA", "bak": "BAK", "cshtml": "CSH", "svc": "SVC",
+		"php": "PHP", "zip": "ZIP", "html": "HTM", "json": "JSO", "7z": "7Z",
+	}
+	got := make(map[string]string, len(idx.exts))
+	for _, e := range idx.exts {
+		if seen, dup := got[e.Ext]; dup {
+			t.Errorf("duplicate extension %q (as %q)", e.Ext, seen)
+		}
+		got[e.Ext] = e.Short
+		if e.Short == "" || len(e.Short) > 3 {
+			t.Errorf("extension %q has invalid short form %q", e.Ext, e.Short)
+		}
+		if strings.HasPrefix(e.Ext, ".") || e.Ext != strings.ToLower(e.Ext) {
+			t.Errorf("extension %q is not normalized", e.Ext)
+		}
+	}
+	for ext, want := range wantShort {
+		if got[ext] != want {
+			t.Errorf("extension %q short form = %q (present=%v), want %q", ext, got[ext], ext != "" && got[ext] != "", want)
+		}
+	}
+
+	// The extension list belongs to the built-in data set.
+	bare, err := loadWordIndex(nil, false)
+	if err != nil {
+		t.Fatalf("loadWordIndex: %v", err)
+	}
+	if len(bare.exts) != 0 {
+		t.Errorf("extensions were loaded without the built-in wordlist")
+	}
+}
+
+func TestCandidatesWithExtensions(t *testing.T) {
+	idx, err := loadWordIndex(nil, true)
+	if err != nil {
+		t.Fatalf("loadWordIndex: %v", err)
+	}
+	has := func(cands []wordCandidate, name string) bool {
+		for _, c := range cands {
+			if c.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	count := func(cands []wordCandidate, name string) int {
+		n := 0
+		for _, c := range cands {
+			if strings.EqualFold(c.Name, name) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Extension mixing: TEST~1.SOA yields test.soap from the wordlist stem "test".
+	if !has(idx.candidatesWithExtensions("TEST", ".SOA"), "test.soap") {
+		t.Errorf("TEST/.SOA candidates missing generated test.soap")
+	}
+	if !has(idx.candidatesWithExtensions("TEST", ".SO"), "test.soap") {
+		t.Errorf("TEST/.SO candidates missing generated test.soap (partial extension prefix)")
+	}
+	if has(idx.candidatesWithExtensions("TEST", ".CON"), "test.soap") {
+		t.Errorf("TEST/.CON candidates unexpectedly include test.soap")
+	}
+	for _, tc := range []struct{ file, ext, want string }{
+		{"REDIRE", ".ASP", "redirect.aspx"},
+		{"MOBILE", ".ASP", "mobile.aspx"},
+		{"SECRET", ".CON", "secret.config"},
+		{"DATABA", ".BAK", "database_backup.bak"},
+		{"ADMINI", ".ASP", "administrator.aspx"},
+	} {
+		if !has(idx.candidatesWithExtensions(tc.file, tc.ext), tc.want) {
+			t.Errorf("%s/%s candidates missing generated %q", tc.file, tc.ext, tc.want)
+		}
+	}
+
+	// Findings without an extension are not mixed with extensions.
+	plain := idx.candidatesWithExtensions("README", "")
+	if len(plain) != len(idx.candidates("README", "")) {
+		t.Errorf("extension-less finding gained extension candidates: %d vs %d", len(plain), len(idx.candidates("README", "")))
+	}
+
+	// Direct wordlist candidates keep priority, and no duplicates are produced.
+	cands := idx.candidatesWithExtensions("WEB", ".CON")
+	if len(cands) == 0 || cands[0].Name != "web.config" {
+		t.Errorf("first WEB/.CON candidate = %v, want web.config first", cands)
+	}
+	if n := count(cands, "web.config"); n != 1 {
+		t.Errorf("web.config appears %d times, want 1", n)
+	}
+	seen := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		lower := strings.ToLower(c.Name)
+		if seen[lower] {
+			t.Errorf("duplicate candidate %q", c.Name)
+		}
+		seen[lower] = true
+	}
+}
+
+func TestStemKey(t *testing.T) {
+	tests := []struct {
+		base   string
+		want   string
+		wantOK bool
+	}{
+		{"index", "INDEX", true},
+		{"administrator", "ADMINI", true},
+		{"database_backup", "DATABA", true},
+		{"default.aspx", "DEFAUL", true},
+		{"my file", "MYFILE", true},
+		{"a+b", "A_B", true},
+		{"bad<name", "", false},
+		{"", "", false},
+		{"   ", "", false},
+	}
+	for _, tc := range tests {
+		got, ok := stemKey(tc.base)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("stemKey(%q) = %q,%v want %q,%v", tc.base, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}

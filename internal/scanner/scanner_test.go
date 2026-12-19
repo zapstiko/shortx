@@ -399,6 +399,59 @@ func TestScanThoroughPatience(t *testing.T) {
 	}
 }
 
+func TestScanExtensionMixingBuiltinOnly(t *testing.T) {
+	// Without any custom wordlist, filename stems from the built-in wordlist
+	// combined with the built-in IIS extension list resolve names whose exact
+	// long filename is not in the wordlist.
+	mock := iismock.New(false)
+	srv := httptest.NewServer(mock)
+	defer srv.Close()
+
+	var mu sync.Mutex
+	var findings []Finding
+	events := Events{OnFinding: func(f Finding) {
+		mu.Lock()
+		findings = append(findings, f)
+		mu.Unlock()
+	}}
+	s, err := New(Options{
+		Concurrency:  16,
+		Timeout:      5 * time.Second,
+		Retries:      0,
+		MaxDepth:     DefaultMaxDepth,
+		Autocomplete: AutocompleteAuto,
+	}, events)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	sum := s.Scan(context.Background(), []string{srv.URL})
+	if sum.Findings != 12 || sum.Resolved != 11 {
+		t.Errorf("summary findings/resolved = %d/%d, want 12/11 (all but the extension-less README)", sum.Findings, sum.Resolved)
+	}
+	byName := findingsByName(findings)
+	for name, want := range map[string]string{
+		"TEST~1.SOA":   "test.soap",
+		"REDIRE~1.ASP": "redirect.aspx",
+		"MOBILE~1.ASP": "mobile.aspx",
+		"SECRET~1.CON": "secret.config",
+		"DATABA~1.BAK": "database_backup.bak",
+	} {
+		f, ok := byName[name]
+		if !ok {
+			t.Errorf("missing finding %q", name)
+			continue
+		}
+		if !f.Resolved || f.FullName != want {
+			t.Errorf("%s: resolved=%v fullname=%q, want %q via extension mixing", name, f.Resolved, f.FullName, want)
+		}
+	}
+	if f := byName["README~1"]; f.Resolved {
+		t.Errorf("README~1 unexpectedly resolved to %q (no extension to mix)", f.FullName)
+	}
+}
+
 func TestScanAutocompleteOracleRejected(t *testing.T) {
 	// "_" is rejected with 400 everywhere: detection switches to the status
 	// oracle and all fixture names still resolve.

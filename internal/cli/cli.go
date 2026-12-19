@@ -347,7 +347,7 @@ func flagDefs(c *config) []*flagDef {
 		// Long-name resolution.
 		{long: "autocomplete", short: "r", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: autocompleteFlag(&c.autocomplete), optValue: true, acceptNext: acceptAutocompleteValue},
 		{long: "wordlist", short: "w", arg: "FILE", usage: "extra wordlist of candidate long names (repeatable)", set: sliceFlag(&c.wordlists)},
-		{long: "no-builtin-wordlist", usage: "disable the embedded wordlist", set: boolFlag(&c.noBuiltin)},
+		{long: "no-builtin-wordlist", usage: "disable the embedded wordlist and IIS extension list", set: boolFlag(&c.noBuiltin)},
 		// --full-url is accepted for backwards compatibility; full URLs are
 		// shown by default (see --no-full-url).
 		{long: "full-url", short: "F", usage: "print resolved full URLs (default)", set: boolFlag(&c.fullURL)},
@@ -407,7 +407,7 @@ DETECTION AND ENUMERATION
 LONG-NAME RESOLUTION
   -r, --autocomplete [MODE]   auto, method, status or none (default auto)
   -w, --wordlist FILE         extra wordlist of candidate long names (repeatable)
-      --no-builtin-wordlist   disable the embedded wordlist
+      --no-builtin-wordlist   disable the embedded wordlist and IIS extension list
 
 OUTPUT
       --format FORMAT         human or json (NDJSON events) (default human)
