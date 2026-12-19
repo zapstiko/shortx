@@ -1,6 +1,6 @@
 BINARY  := shortx
 PKG     := github.com/zapstiko/shortx
-VERSION ?= 1.5.0
+VERSION ?= 1.2.0
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/internal/version.Commit=$(COMMIT) -X $(PKG)/internal/version.Date=$(DATE)
