@@ -71,11 +71,6 @@ Download the latest archive for your OS/architecture from the
 go install github.com/zapstiko/shortx@latest
 ```
 
-> Note: the public Go module proxy still caches earlier tags of this module
-> (`v1.0.1`–`v1.0.6`), so `@latest` currently installs the cached `v1.0.6`
-> build instead of the `v1.0.0` release. For the current `v1.0.0` release use a
-> pre-built binary or build from source (below).
-
 ### From source
 
 ```bash
