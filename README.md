@@ -230,7 +230,19 @@ ShortX follows a four-stage process:
 1. **Detection / calibration.** For each directory, combinations of HTTP
    methods (`OPTIONS`, `HEAD`, `TRACE`, `DEBUG`, `GET`, `POST`, …) and path
    suffixes (`/`, empty, `/.aspx`, `?aspxerrorpath=/`, …) are probed with
-   wildcard paths:
+   wildcard paths. The default quick list tries `OPTIONS`, `HEAD`, `TRACE`,
+   `DEBUG`, `GET`, `POST`, `PUT`, `PATCH` and `DELETE`. `-p 1` uses the
+   thorough list, which adds the full IANA method set (`CONNECT`, `PRI`,
+   `ACL`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`,
+   `SEARCH`, `REPORT`, `VERSION-CONTROL`, `CHECKOUT`, `CHECKIN`,
+   `UNCHECKOUT`, `MERGE`, `LABEL`, `UPDATE`, `BIND`, `REBIND`, `UNBIND`,
+   `LINK`, `UNLINK`, `ORDERPATCH`, `MKWORKSPACE`, `MKACTIVITY`, `MKCALENDAR`,
+   `BASELINE-CONTROL`, `MKREDIRECTREF`, `UPDATEREDIRECTREF`, `QUERY`) plus
+   IIS/legacy and commonly used methods (`TRACK`, `SOURCE`, `PURGE`, `PROXY`)
+   and Microsoft Exchange/WebDAV methods (`BMOVE`, `BCOPY`, `BDELETE`,
+   `BPROPFIND`, `BPROPPATCH`, `X-MS-ENUMATTS`, `RPC_IN_DATA`,
+   `RPC_OUT_DATA`, `SUBSCRIBE`, `UNSUBSCRIBE`, `NOTIFY`, `POLL`,
+   `M-SEARCH`). The wildcard probes are:
    - `/*7*/`, `/*9*/`, … — tilde-less wildcard patterns with digits 5–9
      establish a baseline status for a non-matching request;
    - `/*~1*/` … `/*~4*/` are compared against that baseline; a different status
@@ -328,7 +340,7 @@ shortx --version
 | Flag | Description |
 | --- | --- |
 | `-d, --detect-only` | Stop after vulnerability detection (no enumeration) |
-| `-p, --patience LEVEL` | `0` = quick probe list, `1` = thorough (more methods and suffixes) |
+| `-p, --patience LEVEL` | `0` = quick probe list, `1` = thorough (all IANA/IIS/WebDAV/Exchange methods and more suffixes) |
 | `--method METHOD` | Force the HTTP method used for wildcard probes |
 | `--suffix SUFFIX` | Force the suffix appended to wildcard probes (`--suffix=` forces an empty suffix) |
 | `--chars CHARS` | Filename characters to enumerate (default `ETAOINSHRDLUCMFWYPVBGKJQXZ0123456789-_$!~#'&()@^{}`) |
@@ -558,7 +570,8 @@ enumeration (including `?` uncertainty markers), directory recursion, depth
 limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
-skipped non-vulnerable targets, resolved-only default output with `[FOUND]`,
+skipped non-vulnerable targets, thorough IIS/WebDAV method detection,
+resolved-only default output with `[FOUND]`,
 verbose activity logging (`-v`), Tor/SOCKS5 routing, HTTP→HTTPS redirect
 following and canonical-redirect rejection, character-set fallback, directory
 summaries, JSON/quiet/output-file behavior and CLI error handling.

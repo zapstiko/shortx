@@ -37,17 +37,31 @@ var thoroughSuffixes = []string{
 }
 
 // HTTP methods used for wildcard probes, ordered by how quickly/commonly they
-// produce a usable signal. The thorough list covers the full IANA method set.
+// produce a usable signal. The quick list keeps default scans fast with the
+// common IIS methods; the thorough list (-p 1) covers the full IANA method set
+// (including WebDAV, versioning, CalDAV and SEARCH methods), IIS/Windows and
+// Exchange-specific methods, and other commonly deployed HTTP methods.
 var quickMethods = []string{
 	"OPTIONS", "HEAD", "TRACE", "DEBUG", "GET", "POST", "PUT", "PATCH", "DELETE",
 }
 
 var thoroughMethods = []string{
-	"OPTIONS", "HEAD", "TRACE", "DEBUG", "GET", "POST", "PUT", "PATCH", "DELETE", "ACL",
-	"PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "SEARCH", "REPORT",
-	"VERSION-CONTROL", "CHECKOUT", "CHECKIN", "MERGE", "LABEL", "UPDATE", "BIND", "REBIND",
-	"UNBIND", "LINK", "UNLINK", "ORDERPATCH", "MKWORKSPACE", "MKACTIVITY", "MKCALENDAR",
-	"BASELINE-CONTROL", "MKREDIRECTREF", "UPDATEREDIRECTREF",
+	// Common IIS methods first.
+	"OPTIONS", "HEAD", "TRACE", "DEBUG", "GET", "POST", "PUT", "PATCH", "DELETE",
+	// Core HTTP and HTTP/2 methods.
+	"CONNECT", "PRI", "QUERY",
+	// IANA WebDAV, ACL, versioning, binding, ordered collections and CalDAV.
+	"ACL", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK",
+	"SEARCH", "REPORT", "VERSION-CONTROL", "CHECKOUT", "CHECKIN", "UNCHECKOUT",
+	"MERGE", "LABEL", "UPDATE", "BIND", "REBIND", "UNBIND", "LINK", "UNLINK",
+	"ORDERPATCH", "MKWORKSPACE", "MKACTIVITY", "MKCALENDAR", "BASELINE-CONTROL",
+	"MKREDIRECTREF", "UPDATEREDIRECTREF",
+	// IIS/legacy and commonly seen extension methods.
+	"TRACK", "SOURCE", "PURGE", "PROXY",
+	// Microsoft Exchange / WebDAV batch, notification and RPC-over-HTTP methods.
+	"BMOVE", "BCOPY", "BDELETE", "BPROPFIND", "BPROPPATCH", "X-MS-ENUMATTS",
+	"RPC_IN_DATA", "RPC_OUT_DATA", "SUBSCRIBE", "UNSUBSCRIBE", "NOTIFY", "POLL",
+	"M-SEARCH",
 }
 
 // detect finds a working (method, suffix) probe combination for dirURL and the
