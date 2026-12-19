@@ -238,9 +238,18 @@ func buildClient(opts Options) (*http.Client, error) {
 	}
 	proxy := http.ProxyFromEnvironment
 	if opts.ProxyURL != "" {
-		pu, err := url.Parse(opts.ProxyURL)
-		if err != nil || pu.Scheme == "" || pu.Host == "" {
+		raw := strings.TrimSpace(opts.ProxyURL)
+		if !strings.Contains(raw, "://") {
+			raw = "http://" + strings.TrimPrefix(raw, "//")
+		}
+		pu, err := url.Parse(raw)
+		if err != nil || pu.Host == "" {
 			return nil, fmt.Errorf("invalid proxy URL %q", opts.ProxyURL)
+		}
+		switch strings.ToLower(pu.Scheme) {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			return nil, fmt.Errorf("invalid proxy URL %q: unsupported scheme %q", opts.ProxyURL, pu.Scheme)
 		}
 		proxy = http.ProxyURL(pu)
 	}

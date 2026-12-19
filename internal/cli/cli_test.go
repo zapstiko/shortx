@@ -286,9 +286,18 @@ func TestCLIUpdateFlag(t *testing.T) {
 		t.Errorf("update mode should not print scan help: %s", out)
 	}
 
+	// A scheme-less proxy value (as shown by Burp: "127.0.0.1:8080") is normalized.
+	code, _, errOut = runCLI("-U", "--proxy", "127.0.0.1:8080")
+	if code != 0 || errOut != "" || calls != 2 {
+		t.Errorf("scheme-less proxy: code=%d stderr=%q calls=%d", code, errOut, calls)
+	}
+	if got.ProxyURL != "http://127.0.0.1:8080" {
+		t.Errorf("ProxyURL = %q, want normalized http://127.0.0.1:8080", got.ProxyURL)
+	}
+
 	// --update is equivalent.
 	code, _, errOut = runCLI("--update")
-	if code != 0 || errOut != "" || calls != 2 {
+	if code != 0 || errOut != "" || calls != 3 {
 		t.Errorf("--update: code=%d stderr=%q calls=%d", code, errOut, calls)
 	}
 
@@ -713,6 +722,46 @@ func TestCLIAddURLAndListFlags(t *testing.T) {
 	code, _, _ = runCLI("-a", "none", "-t", "1", "--retries", "0")
 	if code != 1 { // unreachable host "none" -> runtime failure, not a usage error
 		t.Errorf("-a none: exit code = %d, want 1 (treated as target)", code)
+	}
+}
+
+func TestCLIProxyWithoutScheme(t *testing.T) {
+	_, proxyURL := startMock(t, false)
+	proxy := strings.TrimPrefix(proxyURL, "http://") // e.g. 127.0.0.1:PORT, as Burp displays it
+	wl := writeExtraWordlist(t)
+
+	// The target host is unresolvable: requests can only succeed through the
+	// proxy (the mock server itself, which accepts absolute-form requests).
+	code, out, errOut := runCLI("http://target.invalid/", "--proxy", proxy, "-w", wl, "--json")
+	if code != 0 {
+		t.Fatalf("--proxy host:port: exit code = %d, stderr=%q", code, errOut)
+	}
+	lines := nonEmptyLines(out)
+	var sum struct {
+		Type string `json:"type"`
+		scanner.Summary
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if sum.Targets != 1 || sum.Reachable != 1 || sum.Vulnerable != 1 || sum.Findings != 12 || sum.Resolved != 12 {
+		t.Errorf("--proxy host:port summary = %+v, want reachable vulnerable with 12 findings/resolved", sum.Summary)
+	}
+
+	// Short flag, explicit scheme, detect-only.
+	for _, proxyArg := range []string{proxy, "http://" + proxy} {
+		code, out, errOut = runCLI("-x", proxyArg, "-d", "--no-color", "http://target.invalid/")
+		if code != 0 || !strings.Contains(out, "[+] Vulnerable") {
+			t.Errorf("-x %s: code=%d stderr=%q out=%q", proxyArg, code, errOut, out)
+		}
+	}
+
+	// Invalid proxy values are still rejected as usage errors.
+	for _, bad := range []string{"not a url", "ftp://127.0.0.1:21", "http://"} {
+		code, _, errOut = runCLI("--proxy", bad, "-d", "http://target.invalid/")
+		if code != 2 || !strings.Contains(errOut, "invalid proxy URL") {
+			t.Errorf("--proxy %q: code=%d stderr=%q, want usage error", bad, code, errOut)
+		}
 	}
 }
 

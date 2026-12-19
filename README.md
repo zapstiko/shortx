@@ -279,7 +279,7 @@ shortx --version
 | `-b, --cookie STRING` | Raw `Cookie` header value |
 | `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
 | `--auth USER:PASS` | HTTP Basic authentication credentials |
-| `-x, --proxy URL` | Proxy URL (`http`, `https` or `socks5`) |
+| `-x, --proxy URL` | Proxy URL (`http`, `https`, `socks5` or `socks5h`); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works |
 | `-k, --insecure` | Do not verify TLS certificates |
 | `-t, --timeout SECONDS` | Per-request timeout (default `10`) |
 | `--retries N` | Retries for transport-level failures (default `2`) |

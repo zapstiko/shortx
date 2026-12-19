@@ -157,10 +157,11 @@ func (o *Options) Normalize() error {
 		return fmt.Errorf("invalid basic auth %q (want user:password)", o.BasicAuth)
 	}
 	if o.ProxyURL != "" {
-		u, err := url.Parse(o.ProxyURL)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("invalid proxy URL %q", o.ProxyURL)
+		normalized, err := NormalizeProxyURL(o.ProxyURL)
+		if err != nil {
+			return err
 		}
+		o.ProxyURL = normalized
 	}
 	for _, h := range o.Headers {
 		if !strings.Contains(h, ":") {
@@ -306,6 +307,32 @@ type Events struct {
 	OnFinding   func(Finding)
 	OnLog       func(LogEntry)
 	OnDone      func(Summary)
+}
+
+// NormalizeProxyURL validates a proxy URL and returns it with an explicit
+// scheme. A missing scheme defaults to http://, so values such as
+// "127.0.0.1:8080" (as displayed by Burp Suite) work directly.
+func NormalizeProxyURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	candidate := raw
+	if !strings.Contains(candidate, "://") {
+		candidate = "http://" + strings.TrimPrefix(candidate, "//")
+	}
+	u, err := url.Parse(candidate)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("invalid proxy URL %q", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", fmt.Errorf("invalid proxy URL %q: unsupported scheme %q (want http, https or socks5)", raw, u.Scheme)
+	}
+	u.Scheme = scheme
+	return u.String(), nil
 }
 
 // NormalizeTarget turns a user supplied target into a canonical base URL that

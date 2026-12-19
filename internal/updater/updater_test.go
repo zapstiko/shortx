@@ -701,6 +701,19 @@ func TestUpdateUnwritableDirectory(t *testing.T) {
 	}
 }
 
+func TestBuildClientProxyNormalization(t *testing.T) {
+	for _, raw := range []string{"127.0.0.1:8080", "http://127.0.0.1:8080", "socks5://127.0.0.1:1080"} {
+		if _, err := buildClient(Options{ProxyURL: raw}); err != nil {
+			t.Errorf("buildClient(ProxyURL=%q): %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"not a url", "http://", "ftp://127.0.0.1:21"} {
+		if _, err := buildClient(Options{ProxyURL: raw}); err == nil {
+			t.Errorf("buildClient(ProxyURL=%q): expected error", raw)
+		}
+	}
+}
+
 func TestUpdateInvalidProxy(t *testing.T) {
 	_, err := Update(context.Background(), Options{
 		CurrentVersion: "1.0.3", APIURL: "http://127.0.0.1:1/", ProxyURL: "not a url",
