@@ -20,6 +20,8 @@ import (
 // config holds all parsed command line values.
 type config struct {
 	urls         []string
+	addURLs      []string
+	listFiles    []string
 	headers      []string
 	cookie       string
 	userAgent    string
@@ -163,8 +165,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cfg.noRecurse = true
 	}
 
-	// Collect targets from --url flags, positional arguments and @files.
+	// Collect targets from --url/--add-url flags, positional arguments and
+	// @files, then from --list files.
 	rawTargets := append([]string{}, cfg.urls...)
+	rawTargets = append(rawTargets, cfg.addURLs...)
 	rawTargets = append(rawTargets, positional...)
 	var targets []string
 	for _, t := range rawTargets {
@@ -177,6 +181,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		targets = append(targets, t)
+	}
+	for _, path := range cfg.listFiles {
+		lines, err := readTargetFile(path)
+		if err != nil {
+			return usageError(stderr, "%v", err)
+		}
+		targets = append(targets, lines...)
 	}
 	if len(targets) == 0 {
 		return usageError(stderr, "no target URLs provided")
@@ -275,6 +286,8 @@ func flagDefs(c *config) []*flagDef {
 	return []*flagDef{
 		// Targets and HTTP options.
 		{long: "url", short: "u", arg: "URL", usage: "target URL (repeatable; positional arguments also accepted)", set: sliceFlag(&c.urls)},
+		{long: "add-url", short: "a", arg: "URL", usage: "add a target URL (repeatable; alias for --url)", set: sliceFlag(&c.addURLs)},
+		{long: "list", short: "l", arg: "FILE", usage: "read target URLs from FILE, one per line (repeatable)", set: sliceFlag(&c.listFiles)},
 		{long: "header", short: "H", arg: "HEADER", usage: "extra request header, e.g. \"Host: example.com\" (repeatable)", set: sliceFlag(&c.headers)},
 		{long: "cookie", short: "b", arg: "STRING", usage: "raw Cookie header value", set: stringFlag(&c.cookie)},
 		{long: "user-agent", short: "A", arg: "STRING", usage: "User-Agent header", set: stringFlag(&c.userAgent)},
@@ -296,7 +309,7 @@ func flagDefs(c *config) []*flagDef {
 		{long: "depth", arg: "N", usage: "maximum directory recursion depth (0 = root only)", set: intFlag(&c.depth)},
 
 		// Long-name resolution.
-		{long: "autocomplete", short: "a", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: stringFlag(&c.autocomplete)},
+		{long: "autocomplete", short: "r", arg: "MODE", usage: "long-name resolution: auto, method, status or none", set: stringFlag(&c.autocomplete)},
 		{long: "wordlist", short: "w", arg: "FILE", usage: "extra wordlist of candidate long names (repeatable)", set: sliceFlag(&c.wordlists)},
 		{long: "no-builtin-wordlist", usage: "disable the embedded wordlist", set: boolFlag(&c.noBuiltin)},
 		{long: "full-url", short: "F", usage: "print resolved full URLs instead of bare names", set: boolFlag(&c.fullURL)},
@@ -324,10 +337,13 @@ USAGE
   shortx [flags] <url|@file>...
 
   Targets may be URLs or host names (https:// is assumed when no scheme is
-  given). Arguments starting with @ are files containing one target per line.
+  given). Arguments starting with @, and files passed with -l/--list, contain
+  one target per line. Use -u/--url or -a/--add-url to add targets explicitly.
 
 TARGETS AND HTTP
   -u, --url URL               target URL (repeatable; positional arguments also accepted)
+  -a, --add-url URL           add a target URL (repeatable; alias for --url)
+  -l, --list FILE             read target URLs from FILE, one per line (repeatable)
   -H, --header "Name: Value"  extra request header (repeatable)
   -b, --cookie STRING         raw Cookie header value
   -A, --user-agent STRING     User-Agent header (default: a recent desktop Chrome UA)
@@ -350,7 +366,7 @@ DETECTION AND ENUMERATION
       --depth N               maximum directory recursion depth (default %d; 0 = root only)
 
 LONG-NAME RESOLUTION
-  -a, --autocomplete MODE     auto, method, status or none (default auto)
+  -r, --autocomplete MODE     auto, method, status or none (default auto)
   -w, --wordlist FILE         extra wordlist of candidate long names (repeatable)
       --no-builtin-wordlist   disable the embedded wordlist
   -F, --full-url              print resolved full URLs instead of bare names
@@ -373,7 +389,8 @@ MISC
 EXAMPLES
   shortx https://example.com/
   shortx -H "Cookie: session=abc" -k https://example.com/app/
-  shortx @targets.txt --json -o results.ndjson
+  shortx -a https://example.com/ -a https://example.org/
+  shortx -l targets.txt --json -o results.ndjson
   shortx -d https://example.com/
   shortx --update
 

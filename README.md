@@ -43,8 +43,8 @@ are statically linked (`CGO_ENABLED=0`).
 - **Long-name resolution** — maps short names back to full filenames using a
   built-in wordlist (330+ usable entries), extra custom wordlists, and an
   existence oracle (`_` HTTP method `405` check, or status-code comparison).
-- **Multiple targets** — pass URLs as arguments, with `--url`, or via
-  `@targets.txt` files.
+- **Multiple targets** — pass URLs as arguments, with `-u/--url` or
+  `-a/--add-url`, or load them from files with `-l/--list` or `@targets.txt`.
 - **Flexible output** — colored human-readable output, NDJSON event stream
   (`--format json`) and optional output file (`-o`).
 - **Practical for real engagements** — custom headers, cookies, Basic auth,
@@ -129,8 +129,9 @@ shortx -d https://target.example/
 # Authenticated scan with custom headers, cookie and TLS verification disabled
 shortx https://target.example/ -k -H "Host: target.example" -b "SESSION=abc123"
 
-# Scan a list of targets and save JSON events
-shortx @targets.txt --json -o results.ndjson
+# Add targets individually with -a, or load them from a file with -l
+shortx -a https://target.example/ -a https://target.example/app/
+shortx -l targets.txt --json -o results.ndjson
 
 # Add your own candidate filenames and print resolved full URLs
 shortx https://target.example/ -w custom-names.txt -F
@@ -258,8 +259,10 @@ shortx --version
 - Targets may be full URLs or host names (`https://` is assumed when no scheme
   is given). A trailing slash is added when missing, and query strings and
   fragments are dropped.
-- Any argument starting with `@` is treated as a file containing one target
-  per line (blank lines and `#` comments are ignored).
+- Targets can be passed as positional arguments, with `-u/--url` or
+  `-a/--add-url` (repeatable), or loaded from files with `-l/--list FILE`
+  (repeatable) or by prefixing a positional argument with `@`. Target files
+  contain one target per line; blank lines and `#` comments are ignored.
 - Use `-d` / `--detect-only` to stop after vulnerability detection without
   enumerating short names.
 - Use `-U` / `--update` to self-update the installed binary from GitHub
@@ -272,6 +275,8 @@ shortx --version
 | Flag | Description |
 | --- | --- |
 | `-u, --url URL` | Target URL (repeatable; positional arguments also accepted) |
+| `-a, --add-url URL` | Add a target URL (repeatable; alias for `--url`) |
+| `-l, --list FILE` | Read target URLs from `FILE`, one per line, `#` comments and blank lines ignored (repeatable) |
 | `-H, --header "Name: Value"` | Extra request header, e.g. `Host: example.com` (repeatable) |
 | `-b, --cookie STRING` | Raw `Cookie` header value |
 | `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
@@ -305,7 +310,7 @@ characters following a percent sign can produce false positives; add it with
 
 | Flag | Description |
 | --- | --- |
-| `-a, --autocomplete MODE` | `auto`, `method`, `status` or `none` (default `auto`) |
+| `-r, --autocomplete MODE` | `auto`, `method`, `status` or `none` (default `auto`) |
 | `-w, --wordlist FILE` | Extra candidate long names, one per line (repeatable) |
 | `--no-builtin-wordlist` | Disable the embedded wordlist |
 | `-F, --full-url` | Print resolved full URLs instead of bare names |

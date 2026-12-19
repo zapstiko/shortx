@@ -48,6 +48,8 @@ func TestParseArgs(t *testing.T) {
 	c := defaultConfig()
 	pos, err := parseArgs([]string{
 		"-kn", "-c7", "--timeout=30", "-H", "A: 1", "--header=B: 2",
+		"-a", "http://one.example/", "--add-url=http://two.example/",
+		"-l", "list1.txt", "--list=list2.txt", "-r", "status",
 		"-w", "a.txt", "-w=b.txt", "--suffix=", "--json", "-vv", "-d", "-U",
 		"--", "-not-a-flag", "http://example.com/",
 	}, flagDefs(&c))
@@ -78,6 +80,15 @@ func TestParseArgs(t *testing.T) {
 	if c.verbose != 2 {
 		t.Errorf("verbose = %d, want 2", c.verbose)
 	}
+	if len(c.addURLs) != 2 || c.addURLs[0] != "http://one.example/" || c.addURLs[1] != "http://two.example/" {
+		t.Errorf("addURLs = %v", c.addURLs)
+	}
+	if len(c.listFiles) != 2 || c.listFiles[0] != "list1.txt" || c.listFiles[1] != "list2.txt" {
+		t.Errorf("listFiles = %v", c.listFiles)
+	}
+	if c.autocomplete != "status" {
+		t.Errorf("autocomplete = %q, want status (from -r)", c.autocomplete)
+	}
 
 	// Explicit boolean values.
 	c2 := defaultConfig()
@@ -98,6 +109,10 @@ func TestParseArgsErrors(t *testing.T) {
 		{"-c", "abc"},
 		{"--insecure=maybe"},
 		{"--timeout="},
+		{"-a"},
+		{"-l"},
+		{"--add-url"},
+		{"--list"},
 	}
 	for _, args := range cases {
 		c := defaultConfig()
@@ -119,7 +134,9 @@ func TestCLIHelpAndVersion(t *testing.T) {
 		code, out, _ := runCLI(args...)
 		if code != 0 || !strings.Contains(out, "USAGE") || !strings.Contains(out, "DETECTION AND ENUMERATION") ||
 			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") ||
-			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") {
+			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") ||
+			!strings.Contains(out, "-a, --add-url URL") || !strings.Contains(out, "-l, --list FILE") ||
+			!strings.Contains(out, "-r, --autocomplete MODE") {
 			t.Errorf("%v: code=%d", args, code)
 		}
 		if strings.Contains(out, "COMMANDS") {
@@ -505,6 +522,92 @@ func TestCLITargetFile(t *testing.T) {
 	}
 }
 
+func TestCLIAddURLAndListFlags(t *testing.T) {
+	_, base := startMock(t, false)
+	wl := writeExtraWordlist(t)
+	listFile := filepath.Join(t.TempDir(), "targets.txt")
+	if err := os.WriteFile(listFile, []byte("# targets\n\n"+base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listFile2 := filepath.Join(t.TempDir(), "more.txt")
+	if err := os.WriteFile(listFile2, []byte(base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type summaryEv struct {
+		Type string `json:"type"`
+		scanner.Summary
+	}
+	lastSummary := func(t *testing.T, out string) scanner.Summary {
+		t.Helper()
+		lines := nonEmptyLines(out)
+		var sum summaryEv
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+			t.Fatalf("summary: %v", err)
+		}
+		return sum.Summary
+	}
+
+	// -a / --add-url are repeatable aliases for -u.
+	code, out, errOut := runCLI("-a", base, "--add-url", base, "-w", wl, "--json")
+	if code != 0 {
+		t.Fatalf("-a: exit code = %d, stderr=%q", code, errOut)
+	}
+	sum := lastSummary(t, out)
+	if sum.Targets != 2 || sum.Reachable != 2 || sum.Vulnerable != 2 || sum.Findings != 24 {
+		t.Errorf("-a twice summary = %+v", sum)
+	}
+
+	// -l / --list load targets from files (comments and blank lines ignored).
+	code, out, errOut = runCLI("-l", listFile, "-w", wl, "-q")
+	if code != 0 {
+		t.Fatalf("-l: exit code = %d, stderr=%q", code, errOut)
+	}
+	if got := len(nonEmptyLines(out)); got != 12 {
+		t.Errorf("-l findings = %d, want 12", got)
+	}
+
+	code, out, errOut = runCLI("--list", listFile, "--list", listFile2, "-w", wl, "--json")
+	if code != 0 {
+		t.Fatalf("--list twice: exit code = %d, stderr=%q", code, errOut)
+	}
+	sum = lastSummary(t, out)
+	if sum.Targets != 2 || sum.Findings != 24 {
+		t.Errorf("--list twice summary = %+v", sum)
+	}
+
+	// -a, -l and positional targets can be combined.
+	code, out, errOut = runCLI("-a", base, "-l", listFile, base, "-w", wl, "--json")
+	if code != 0 {
+		t.Fatalf("combined: exit code = %d, stderr=%q", code, errOut)
+	}
+	sum = lastSummary(t, out)
+	if sum.Targets != 3 || sum.Findings != 36 {
+		t.Errorf("combined summary = %+v, want 3 targets and 36 findings", sum)
+	}
+
+	// Missing or empty list files are usage errors.
+	code, _, errOut = runCLI("-l", filepath.Join(t.TempDir(), "missing.txt"))
+	if code != 2 || !strings.Contains(errOut, "read target list") {
+		t.Errorf("-l missing file: code=%d stderr=%q", code, errOut)
+	}
+	empty := filepath.Join(t.TempDir(), "empty.txt")
+	if err := os.WriteFile(empty, []byte("# only comments\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI("-l", empty)
+	if code != 2 || !strings.Contains(errOut, "no target URLs provided") {
+		t.Errorf("-l empty file: code=%d stderr=%q", code, errOut)
+	}
+
+	// -a used to mean --autocomplete; it now adds a target URL instead.
+	// "none" is treated as a target host, not as an autocomplete mode.
+	code, _, _ = runCLI("-a", "none", "-t", "1", "--retries", "0")
+	if code != 1 { // unreachable host "none" -> runtime failure, not a usage error
+		t.Errorf("-a none: exit code = %d, want 1 (treated as target)", code)
+	}
+}
+
 func TestCLIMultipleURLsViaFlag(t *testing.T) {
 	_, patched := startMock(t, true)
 	_, base := startMock(t, false)
@@ -557,7 +660,8 @@ func TestCLIUsageErrors(t *testing.T) {
 		{[]string{"http://example.com/", "-t", "0"}, "--timeout"},
 		{[]string{"http://example.com/", "--retries", "99"}, "--retries"},
 		{[]string{"http://example.com/", "-p", "5"}, "--patience"},
-		{[]string{"http://example.com/", "-a", "weird"}, "invalid --autocomplete"},
+		{[]string{"http://example.com/", "-r", "weird"}, "invalid --autocomplete"},
+		{[]string{"http://example.com/", "--autocomplete", "weird"}, "invalid --autocomplete"},
 		{[]string{"http://example.com/", "--depth", "99"}, "--depth"},
 		{[]string{"http://example.com/", "--chars", ".*?"}, "invalid --chars"},
 		{[]string{"http://example.com/", "--auth", "nocolon"}, "invalid basic auth"},
