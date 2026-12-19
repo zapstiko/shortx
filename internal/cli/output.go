@@ -203,10 +203,16 @@ func (r *reporter) printBanner() {
 	for _, ln := range strings.Split(bannerArt, "\n") {
 		r.line(true, r.st.paint(ansiBBlue+";1", ln), ln)
 	}
-	tag := "  " + version.String() + " · IIS 8.3 short filename enumeration · for authorized testing only"
+	tag := "  " + version.String() + " · IIS 8.3 short filename enumeration"
 	tagCol := "  " + r.st.paint(ansiBold, version.String()) +
-		r.st.paint(ansiDim, " · IIS 8.3 short filename enumeration · for authorized testing only")
+		r.st.paint(ansiDim, " · IIS 8.3 short filename enumeration")
 	r.line(true, tagCol, tag)
+
+	by := "  by " + version.Author + " · for authorized testing only"
+	byCol := "  " + r.st.paint(ansiDim, "by ") +
+		r.st.paint(ansiBCyan+";1", version.Author) +
+		r.st.paint(ansiDim, " · for authorized testing only")
+	r.line(true, byCol, by)
 	r.line(true, "", "")
 }
 

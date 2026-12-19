@@ -4,6 +4,8 @@
 
 **IIS 8.3 short filename enumeration tool written in Go**
 
+by [Abu Raihan Biswas (@zapstiko)](https://github.com/zapstiko)
+
 [![CI](https://github.com/zapstiko/shortx/actions/workflows/ci.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/ci.yml)
 [![Release](https://github.com/zapstiko/shortx/actions/workflows/release.yml/badge.svg)](https://github.com/zapstiko/shortx/actions/workflows/release.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/zapstiko/shortx.svg)](https://pkg.go.dev/github.com/zapstiko/shortx)
@@ -137,7 +139,8 @@ $ shortx -w extra.txt http://target.example/
   ███████  ███████  ██    ██  ██████      ██       ███
        ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
   ███████  ██   ██   ██████   ██   ██     ██     ██   ██
-  ShortX v1.0.3 · IIS 8.3 short filename enumeration · for authorized testing only
+  ShortX v1.0.4 · IIS 8.3 short filename enumeration
+  by Abu Raihan Biswas (@zapstiko) · for authorized testing only
 
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0

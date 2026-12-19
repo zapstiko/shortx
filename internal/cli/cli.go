@@ -318,6 +318,7 @@ func flagDefs(c *config) []*flagDef {
 
 func printHelp(w io.Writer) {
 	fmt.Fprintf(w, `%s — IIS 8.3 short filename enumeration
+by %s
 
 USAGE
   shortx [flags] <url|@file>...
@@ -380,6 +381,6 @@ Exit status is 0 when the scan completed, 1 on runtime failure (for example no
 reachable targets) and 2 on usage errors.
 
 ShortX is intended for authorized security testing only.
-`, version.String(), int(scanner.DefaultTimeout/time.Second), scanner.DefaultRetries, scanner.DefaultConcurrency,
+`, version.String(), version.Author, int(scanner.DefaultTimeout/time.Second), scanner.DefaultRetries, scanner.DefaultConcurrency,
 		scanner.DefaultChars, scanner.DefaultMaxDepth)
 }

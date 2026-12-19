@@ -118,7 +118,8 @@ func TestCLIHelpAndVersion(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"help", "anything"}} {
 		code, out, _ := runCLI(args...)
 		if code != 0 || !strings.Contains(out, "USAGE") || !strings.Contains(out, "DETECTION AND ENUMERATION") ||
-			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") {
+			!strings.Contains(out, "--detect-only") || !strings.Contains(out, "shortx [flags] <url|@file>...") ||
+			!strings.Contains(out, "by Abu Raihan Biswas (@zapstiko)") {
 			t.Errorf("%v: code=%d", args, code)
 		}
 		if strings.Contains(out, "COMMANDS") {
@@ -237,7 +238,8 @@ func TestCLIHumanScan(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"ShortX v" + version.Version,
+		"ShortX v" + version.Version + " · IIS 8.3 short filename enumeration",
+		"by Abu Raihan Biswas (@zapstiko) · for authorized testing only",
 		"[*] Target",
 		"Microsoft-IIS/10.0",
 		"[+] Vulnerable",
