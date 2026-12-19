@@ -213,6 +213,10 @@ func TestNormalizeWord(t *testing.T) {
 		"  web.config  ":                "web.config",
 		"/admin/web.config":             "web.config",
 		`C:\inetpub\wwwroot\web.config`: "web.config",
+		"phpmyadmin/":                   "phpmyadmin",
+		"/admin/backup_files/":          "backup_files",
+		`C:\inetpub\wwwroot\config\`:    "config",
+		"/":                             "",
 		"web.config?x=1":                "web.config",
 		"web.config#frag":               "web.config",
 		`"web.config"`:                  "web.config",
@@ -284,8 +288,8 @@ func TestBuiltinWordlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadWordIndex: %v", err)
 	}
-	if idx.count < 200 {
-		t.Errorf("built-in wordlist has only %d usable candidates", idx.count)
+	if idx.count < 24000 {
+		t.Errorf("built-in wordlists have only %d usable candidates, want 24000+", idx.count)
 	}
 	find := func(file, ext, want string) {
 		t.Helper()
@@ -305,6 +309,10 @@ func TestBuiltinWordlist(t *testing.T) {
 	find("APPSET", ".JSO", "appsettings.json")
 	find("CONNEC", ".CON", "connectionstrings.config")
 	find("BACKUP", "", "backupfiles")
+	// Entries from the embedded extended IIS wordlist.
+	find("PHPMYA", "", "phpmyadmin")
+	find("CROSSD", ".XML", "crossdomain.xml")
+	find("MACHIN", ".CON", "machine.config")
 }
 
 func TestClientHeadersAndAuth(t *testing.T) {

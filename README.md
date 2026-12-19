@@ -40,8 +40,9 @@ are statically linked (`CGO_ENABLED=0`).
   limits are reached; handles multiple tilde buckets.
 - **Directory recursion** — classifies findings as files or directories and
   recursively scans discovered directories (configurable depth).
-- **Long-name resolution** — maps short names back to full filenames using a
-  built-in wordlist (330+ usable entries), extra custom wordlists, and an
+- **Long-name resolution** — maps short names back to full filenames using
+  built-in wordlists (24,000+ usable candidates covering common IIS / ASP.NET
+  files, directories, backups and admin paths), extra custom wordlists, and an
   existence oracle (`_` HTTP method `405` check, or status-code comparison).
 - **Multiple targets** — pass URLs as arguments, with `-u/--url` or
   `-a/--add-url`, or load them from files with `-l/--list` or `@targets.txt`.
@@ -352,11 +353,18 @@ short flags (`-c50`, `-wlist.txt`) or separated with `=` for long flags
 
 ## Wordlists and long-name resolution
 
-The built-in wordlist covers common IIS and ASP.NET files/directories
-(`web.config`, `global.asax`, `default.aspx`, `iisstart.html`,
-`appsettings.json`, `aspnet_client`, `administrator`, backups, admin panels,
-and more). Candidates that already fit in 8.3 format are skipped automatically
-because Windows never generates tilde aliases for them.
+ShortX embeds two wordlists:
+
+- a curated list of common IIS / ASP.NET files, directories, backups and admin
+  paths (`web.config`, `global.asax`, `default.aspx`, `iisstart.html`,
+  `appsettings.json`, `aspnet_client`, `administrator`, …; 330+ usable
+  candidates), tried first;
+- an extended list of common IIS paths and filenames (73k lines → about 24,000
+  usable candidates after normalization and 8.3 filtering), tried next.
+
+Candidates that already fit in 8.3 format are skipped automatically because
+Windows never generates tilde aliases for them, and entries are de-duplicated
+case-insensitively.
 
 A custom wordlist is a plain text file with one candidate filename or directory
 name per line, for example:
@@ -368,10 +376,11 @@ customer-uploads
 backup_database_2024.sql
 ```
 
-Paths are reduced to their last element, query strings and trailing dots are
-stripped, and names with invalid Windows characters or non-ASCII characters are
-ignored. Custom entries are appended after the built-in ones; use
-`--no-builtin-wordlist` to rely only on your list.
+Paths are reduced to their last element (trailing slashes are ignored), query
+strings and trailing dots are stripped, and names with invalid Windows
+characters or non-ASCII characters are ignored. Custom entries are appended
+after the built-in lists; use `--no-builtin-wordlist` to rely only on your
+list, or `-r none` to skip resolution entirely.
 
 Resolution caveats:
 
@@ -469,7 +478,8 @@ Project layout:
 main.go                     entry point
 internal/cli/               argument parsing, help text, human/JSON reporters
 internal/scanner/           detection, enumeration, classification, autocomplete
-internal/scanner/wordlist.txt  embedded candidate long names
+internal/scanner/wordlist.txt  embedded curated candidate long names
+internal/scanner/wordlist_iis.txt  embedded extended IIS wordlist
 internal/updater/           self-update from GitHub releases (checksum verified)
 internal/iismock/           emulated IIS server used by tests
 internal/version/           version string (overridable via -ldflags)
