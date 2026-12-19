@@ -3,6 +3,9 @@ package scanner
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,17 +43,23 @@ type client struct {
 	retries int
 	stats   *clientStats
 	trace   func(format string, args ...any)
+
+	proxyURL string // configured proxy URL (empty when none was given)
+	insecure bool   // TLS verification disabled by the user
+	proxyCA  string // subject CN of an interception CA trusted from the proxy
 }
 
 func newClient(opts *Options, stats *clientStats) (*client, error) {
 	c := &client{
-		sem:     make(chan struct{}, opts.Concurrency),
-		baseHdr: make(http.Header),
-		ua:      opts.UserAgent,
-		cookie:  opts.Cookie,
-		auth:    opts.BasicAuth,
-		retries: opts.Retries,
-		stats:   stats,
+		sem:      make(chan struct{}, opts.Concurrency),
+		baseHdr:  make(http.Header),
+		ua:       opts.UserAgent,
+		cookie:   opts.Cookie,
+		auth:     opts.BasicAuth,
+		retries:  opts.Retries,
+		stats:    stats,
+		proxyURL: opts.ProxyURL,
+		insecure: opts.Insecure,
 	}
 
 	for _, raw := range opts.Headers {
@@ -91,6 +100,22 @@ func newClient(opts *Options, stats *clientStats) (*client, error) {
 		ExpectContinueTimeout: time.Second,
 	}
 
+	// When an explicit HTTP proxy is used, ask it for its interception CA at
+	// Burp Suite's well-known URL (http://burp/cert). If a valid CA is served,
+	// trust it in addition to the system roots so HTTPS targets intercepted by
+	// the proxy work without disabling certificate verification.
+	if opts.ProxyURL != "" && !opts.Insecure {
+		if ca := fetchProxyCA(transport); ca != nil {
+			roots, err := x509.SystemCertPool()
+			if err != nil || roots == nil {
+				roots = x509.NewCertPool()
+			}
+			roots.AddCert(ca)
+			transport.TLSClientConfig.RootCAs = roots
+			c.proxyCA = ca.Subject.CommonName
+		}
+	}
+
 	c.hc = &http.Client{
 		Transport: transport,
 		Timeout:   opts.Timeout,
@@ -99,6 +124,89 @@ func newClient(opts *Options, stats *clientStats) (*client, error) {
 		},
 	}
 	return c, nil
+}
+
+// fetchProxyCA requests the proxy's interception CA certificate from Burp
+// Suite's well-known URL http://burp/cert, using the configured proxy. It
+// returns nil when the proxy does not serve a valid CA certificate.
+func fetchProxyCA(transport *http.Transport) *x509.Certificate {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://burp/cert", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "ShortX")
+
+	hc := &http.Client{
+		Transport: transport,
+		Timeout:   3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil
+	}
+	return parseProxyCA(data)
+}
+
+// parseProxyCA accepts a DER or PEM encoded CA certificate.
+func parseProxyCA(data []byte) *x509.Certificate {
+	if cert, err := x509.ParseCertificate(data); err == nil && cert.IsCA {
+		return cert
+	}
+	rest := data
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if cert, err := x509.ParseCertificate(block.Bytes); err == nil && cert.IsCA {
+			return cert
+		}
+	}
+	return nil
+}
+
+// isTLSCertError reports whether err is an X.509 certificate verification
+// failure (unknown authority, wrong host name or invalid certificate).
+func isTLSCertError(err error) bool {
+	var verifyErr *tls.CertificateVerificationError
+	if errors.As(err, &verifyErr) {
+		return true
+	}
+	var unknownAuthority x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthority) {
+		return true
+	}
+	var hostname x509.HostnameError
+	if errors.As(err, &hostname) {
+		return true
+	}
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &invalid) {
+		return true
+	}
+	// Platform verifiers (for example macOS with Go 1.27+) may return plain
+	// errors with messages such as "x509: <host> certificate is not trusted".
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "x509:") &&
+		(strings.Contains(msg, "certificate") || strings.Contains(msg, "unknown authority"))
 }
 
 func (c *client) close() {
@@ -172,6 +280,14 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if isTLSCertError(err) {
+			// Certificate verification failures are deterministic; retrying is
+			// pointless. Explain how to handle HTTPS interception proxies.
+			if c.proxyURL != "" && !c.insecure {
+				err = fmt.Errorf("%w (hint: the proxy re-signs HTTPS traffic; Burp's CA is trusted automatically via http://burp/cert — if verification still fails, e.g. for a bare-IP target without an IP SAN, use -k or trust the proxy CA)", err)
+			}
+			return nil, err, false
+		}
 		return nil, err, true
 	}
 	c.stats.requests.Add(1)

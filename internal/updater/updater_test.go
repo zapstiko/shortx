@@ -5,12 +5,19 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +25,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func sha256Hex(data []byte) string {
@@ -711,6 +719,50 @@ func TestBuildClientProxyNormalization(t *testing.T) {
 		if _, err := buildClient(Options{ProxyURL: raw}); err == nil {
 			t.Errorf("buildClient(ProxyURL=%q): expected error", raw)
 		}
+	}
+}
+
+func TestFetchProxyCAFromProxy(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "ShortX Test Proxy CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Proxy serving the CA at http://burp/cert.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Hostname() == "burp" && r.URL.Path == "/cert" {
+			_, _ = w.Write(caDER)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	pu, _ := url.Parse(srv.URL)
+	if ca := fetchProxyCA(&http.Transport{Proxy: http.ProxyURL(pu)}); ca == nil || ca.Subject.CommonName != "ShortX Test Proxy CA" {
+		t.Errorf("fetchProxyCA through CA-serving proxy = %v, want test CA", ca)
+	}
+
+	// Proxy that does not serve a CA certificate.
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer plain.Close()
+	pu2, _ := url.Parse(plain.URL)
+	if ca := fetchProxyCA(&http.Transport{Proxy: http.ProxyURL(pu2)}); ca != nil {
+		t.Errorf("fetchProxyCA through plain proxy = %v, want nil", ca)
 	}
 }
 

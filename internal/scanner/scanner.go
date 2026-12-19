@@ -36,6 +36,9 @@ func New(opts Options, events Events) (*Scanner, error) {
 		return nil, err
 	}
 	s := &Scanner{opts: opts, client: c, stats: stats, events: events}
+	if c.proxyCA != "" {
+		s.logf("debug", "trusted interception CA %q from proxy (http://burp/cert)", c.proxyCA)
+	}
 	if opts.Autocomplete != AutocompleteNone {
 		idx, err := loadWordIndex(opts.Wordlists, !opts.NoBuiltinWordlist)
 		if err != nil {

@@ -383,7 +383,7 @@ TARGETS AND HTTP
   -b, --cookie STRING         raw Cookie header value
   -A, --user-agent STRING     User-Agent header (default: a recent desktop Chrome UA)
       --auth USER:PASS        HTTP Basic authentication credentials
-  -x, --proxy URL             proxy URL, e.g. http://127.0.0.1:8080 or 127.0.0.1:8080 (http, https, socks5)
+  -x, --proxy URL             proxy URL, e.g. 127.0.0.1:8080 (http, https, socks5; Burp CA trusted automatically)
   -k, --insecure              do not verify TLS certificates
   -t, --timeout SECONDS       per-request timeout (default %d)
       --retries N             retries for failed requests (default %d)

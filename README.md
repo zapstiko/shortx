@@ -279,7 +279,7 @@ shortx --version
 | `-b, --cookie STRING` | Raw `Cookie` header value |
 | `-A, --user-agent STRING` | `User-Agent` header (default: recent desktop Chrome UA) |
 | `--auth USER:PASS` | HTTP Basic authentication credentials |
-| `-x, --proxy URL` | Proxy URL (`http`, `https`, `socks5` or `socks5h`); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works |
+| `-x, --proxy URL` | Proxy URL (`http`, `https`, `socks5` or `socks5h`); a missing scheme defaults to `http://`, so `--proxy 127.0.0.1:8080` works. With Burp Suite, its interception CA is fetched and trusted automatically from `http://burp/cert`, so HTTPS targets work without `-k` |
 | `-k, --insecure` | Do not verify TLS certificates |
 | `-t, --timeout SECONDS` | Per-request timeout (default `10`) |
 | `--retries N` | Retries for transport-level failures (default `2`) |
@@ -426,6 +426,12 @@ scan result. Optional fields with empty values are omitted.
 - **WAF or rate limiting:** lower concurrency (`-c 5`), keep retries enabled,
   and consider `--patience 1`. Unstable responses are automatically skipped
   during calibration, but an aggressive WAF can still hide results.
+- **HTTPS through an intercepting proxy:** when `--proxy` points at Burp
+  Suite, ShortX trusts Burp's CA automatically (fetched from `http://burp/cert`
+  through the proxy), so HTTPS targets work without `-k` — also for `--update`.
+  For other interception proxies pass `-k` or trust their CA. Burp's
+  certificate for a bare IP target may lack an IP SAN: use the hostname or
+  `-k`. Certificate verification errors are not retried.
 - **Protected sites:** pass `--auth user:pass`, `-b "cookie=..."` or headers
   with `-H`. Enumeration and directory recursion work through the same
   credentials.

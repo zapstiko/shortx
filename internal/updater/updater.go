@@ -12,8 +12,11 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -253,13 +256,74 @@ func buildClient(opts Options) (*http.Client, error) {
 		}
 		proxy = http.ProxyURL(pu)
 	}
-	return &http.Client{
-		Timeout: 2 * time.Minute,
-		Transport: &http.Transport{
-			Proxy:             proxy,
-			ForceAttemptHTTP2: true,
+	transport := &http.Transport{
+		Proxy:             proxy,
+		ForceAttemptHTTP2: true,
+	}
+	// Trust an interception proxy's CA certificate when it serves one at Burp
+	// Suite's well-known URL (http://burp/cert), so HTTPS update checks work
+	// through Burp without extra configuration.
+	if opts.ProxyURL != "" {
+		if ca := fetchProxyCA(transport); ca != nil {
+			roots, err := x509.SystemCertPool()
+			if err != nil || roots == nil {
+				roots = x509.NewCertPool()
+			}
+			roots.AddCert(ca)
+			transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+		}
+	}
+	return &http.Client{Timeout: 2 * time.Minute, Transport: transport}, nil
+}
+
+// fetchProxyCA requests the proxy's interception CA from http://burp/cert
+// through the proxy. It returns nil when no valid CA certificate is served.
+func fetchProxyCA(transport *http.Transport) *x509.Certificate {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://burp/cert", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "ShortX-Updater")
+	hc := &http.Client{
+		Transport: transport,
+		Timeout:   3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
-	}, nil
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil
+	}
+	if cert, err := x509.ParseCertificate(data); err == nil && cert.IsCA {
+		return cert
+	}
+	rest := data
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if cert, err := x509.ParseCertificate(block.Bytes); err == nil && cert.IsCA {
+			return cert
+		}
+	}
+	return nil
 }
 
 func fetchLatest(ctx context.Context, client *http.Client, opts Options) (*releaseInfo, error) {
