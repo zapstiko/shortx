@@ -64,6 +64,10 @@ Download the latest archive for your OS/architecture from the
 go install github.com/zapstiko/shortx@latest
 ```
 
+> Note: `v1.0.0` is retracted on the Go module proxy (an earlier repository
+> under this module path had published the same version). Use `v1.0.1` or
+> newer, or `@latest`.
+
 ### From source
 
 ```bash
@@ -104,7 +108,7 @@ $ shortx scan -w extra.txt http://target.example/
   ███████  ███████  ██    ██  ██████      ██       ███
        ██  ██   ██  ██    ██  ██   ██     ██      ██ ██
   ███████  ██   ██   ██████   ██   ██     ██     ██   ██
-  ShortX v1.0.0 · IIS 8.3 short filename enumeration · for authorized testing only
+  ShortX v1.0.1 · IIS 8.3 short filename enumeration · for authorized testing only
 
 [*] Target   http://target.example/
     Server   Microsoft-IIS/10.0
