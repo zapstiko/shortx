@@ -382,13 +382,19 @@ func TestExtensionList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadWordIndex: %v", err)
 	}
-	if len(idx.exts) < 100 {
-		t.Errorf("built-in extension list has only %d entries, want 100+", len(idx.exts))
+	if len(idx.exts) < 650 {
+		t.Errorf("built-in extension list has only %d entries, want 650+", len(idx.exts))
 	}
 	wantShort := map[string]string{
 		"aspx": "ASP", "asp": "ASP", "ashx": "ASH", "asmx": "ASM", "asax": "ASA",
-		"config": "CON", "soap": "SOA", "bak": "BAK", "cshtml": "CSH", "svc": "SVC",
-		"php": "PHP", "zip": "ZIP", "html": "HTM", "json": "JSO", "7z": "7Z",
+		"ascx": "ASC", "axd": "AXD", "master": "MAS", "sitemap": "SIT",
+		"browser": "BRO", "skin": "SKI", "xamlx": "XAM", "xoml": "XOM",
+		"svc": "SVC", "cshtml": "CSH", "vbhtml": "VBH", "razor": "RAZ",
+		"config": "CON", "soap": "SOA", "bak": "BAK", "php": "PHP",
+		"zip": "ZIP", "html": "HTM", "json": "JSO", "7z": "7Z",
+		"htaccess": "HTA", "htpasswd": "HTP", "xdt": "XDT", "csdef": "CSD",
+		"cscfg": "CSC", "mof": "MOF", "resx": "RES", "webinfo": "WEB",
+		"sqlite": "SQL", "pem": "PEM", "ps1": "PS1", "xlsx": "XLS",
 	}
 	got := make(map[string]string, len(idx.exts))
 	for _, e := range idx.exts {
@@ -458,6 +464,8 @@ func TestCandidatesWithExtensions(t *testing.T) {
 		{"SECRET", ".CON", "secret.config"},
 		{"DATABA", ".BAK", "database_backup.bak"},
 		{"ADMINI", ".ASP", "administrator.aspx"},
+		{"WEB", ".XDT", "web.xdt"},
+		{"WEB", ".TRA", "web.transform"},
 	} {
 		if !has(idx.candidatesWithExtensions(tc.file, tc.ext), tc.want) {
 			t.Errorf("%s/%s candidates missing generated %q", tc.file, tc.ext, tc.want)

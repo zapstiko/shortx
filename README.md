@@ -48,7 +48,7 @@ are statically linked (`CGO_ENABLED=0`).
   built-in wordlist (24,000+ usable candidates covering common IIS / ASP.NET
   files, directories, backups and admin paths), extra custom wordlists, an
   existence oracle (`_` HTTP method `405` check, or status-code comparison),
-  and **extension mixing** against 220+ IIS file extensions (for example stem
+  and **extension mixing** against 660+ IIS / web file extensions (for example stem
   `test` + `soap` → `test.soap`).
 - **Tor support** — `--tor` routes every request through Tor's SOCKS5 proxy
   (default `127.0.0.1:9050`; use `--tor-proxy 127.0.0.1:9150` for Tor Browser)
@@ -400,9 +400,13 @@ case-insensitively.
 
 ### Extension mixing
 
-ShortX also embeds a list of 220+ IIS / web file extensions
-(`internal/scanner/extensions.txt`: `aspx`, `asp`, `ashx`, `asmx`, `asax`,
-`ascx`, `config`, `svc`, `cshtml`, `soap`, `bak`, `html`, `php`, `zip`, …). For
+ShortX also embeds a list of 660+ IIS / web file extensions
+(`internal/scanner/extensions.txt`: ASP.NET/IIS handlers and project files such
+as `aspx`, `ashx`, `asmx`, `asax`, `ascx`, `axd`, `svc`, `cshtml`, `razor`,
+`xamlx`, `config`, `csproj`, `dll`, classic IIS extensions such as `asa`,
+`htr`, `idc`, `idq`, `shtm`, web/source/config/data/log/key/archive/media
+extensions such as `soap`, `bak`, `html`, `php`, `zip`, `json`, `sql`, `pem`,
+`xlsx`, `mp4`, …). For
 findings that include an extension part, filename stems from the wordlists are
 combined with every extension whose 8.3 short form matches the discovered
 extension (for example `TEST~1.SOA` with stem `test` → `test.soap`,
