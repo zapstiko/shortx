@@ -30,39 +30,170 @@ type dirScan struct {
 	dirs    []dirRef
 	emitted atomic.Int64
 
+	// Differential controls for enumeration probes.
+	negProbeMu sync.Mutex
+	negProbe   map[string]*responseFingerprint
+
 	// Long-name resolution state.
-	acMu     sync.Mutex
-	acMode   string
-	negMu    sync.Mutex
-	negByExt map[string]map[int]bool
-	tested   map[string]bool
+	acMu           sync.Mutex
+	acMode         string
+	negMu          sync.Mutex
+	statusNegByExt map[string][]*responseFingerprint
+	methodNegByExt map[string][]*responseFingerprint
+	tested         map[string]candidateVerdict
 }
 
 func newDirScan(s *Scanner, target, dirURL, relDir string, det *Detection, depth int) *dirScan {
 	return &dirScan{
-		s:       s,
-		target:  target,
-		dirURL:  dirURL,
-		relDir:  relDir,
-		dirPath: "/" + relDir,
-		det:     det,
-		depth:   depth,
-		seen:    make(map[string]bool),
-		tested:  make(map[string]bool),
+		s:              s,
+		target:         target,
+		dirURL:         dirURL,
+		relDir:         relDir,
+		dirPath:        "/" + relDir,
+		det:            det,
+		depth:          depth,
+		seen:           make(map[string]bool),
+		negProbe:       make(map[string]*responseFingerprint),
+		statusNegByExt: make(map[string][]*responseFingerprint),
+		methodNegByExt: make(map[string][]*responseFingerprint),
+		tested:         make(map[string]candidateVerdict),
 	}
 }
 
-func (d *dirScan) hit(ctx context.Context, probeURL string) bool {
+func (d *dirScan) probe(ctx context.Context, probeURL string) (*httpResult, *responseFingerprint, error) {
 	res, err := d.s.client.do(ctx, d.det.Method, probeURL)
-	return err == nil && res.Status == d.det.Pos
+	if err != nil {
+		return nil, nil, err
+	}
+	return res, fingerprintResponse(res, probeURL), nil
+}
+
+// tildeNegativeControl returns the fingerprint of a known non-existent
+// candidate with the same tilde and a random 6-character prefix. Detection
+// normally captures this during tilde confirmation; this lazily fills it in
+// for detections constructed manually.
+func (d *dirScan) tildeNegativeControl(ctx context.Context, tilde string) *responseFingerprint {
+	if d.det != nil && d.det.tildeNeg != nil {
+		if fp, ok := d.det.tildeNeg[tilde]; ok && fp != nil {
+			return fp
+		}
+	}
+	d.negProbeMu.Lock()
+	if fp, ok := d.negProbe[tilde]; ok {
+		d.negProbeMu.Unlock()
+		return fp
+	}
+	d.negProbeMu.Unlock()
+
+	token, err := randomToken(6)
+	if err != nil || len(token) < 6 {
+		token = "QXZ9K2"
+	}
+	prefix := strings.ToUpper(token[:6])
+	probeURL := d.dirURL + escapeName(prefix) + "*" + tilde + "*" + d.det.Suffix
+	res, fp, err := d.probe(ctx, probeURL)
+	if err != nil {
+		fp = nil
+	} else {
+		d.s.logf("trace", "%s: non-existent prefix control for %s -> HTTP %d (len=%d body=%016x)",
+			d.dirURL, tilde, res.Status, fp.NormLength, fp.BodyHash)
+	}
+
+	d.negProbeMu.Lock()
+	if existing, ok := d.negProbe[tilde]; ok {
+		d.negProbeMu.Unlock()
+		return existing
+	}
+	d.negProbe[tilde] = fp
+	d.negProbeMu.Unlock()
+	return fp
+}
+
+// hit reports whether a wildcard probe produced a CONFIRMED response
+// difference relative to the non-existent controls. Status is only one factor:
+// the response fingerprint must differ from the baseline, impossible-tilde and
+// non-existent-prefix controls, and repeated observations must be consistent.
+func (d *dirScan) hit(ctx context.Context, tilde, probeURL string) bool {
+	res1, fp1, err := d.probe(ctx, probeURL)
+	if err != nil {
+		return false
+	}
+	if isCanonicalRedirect(res1, probeURL) {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [REJECTED: canonical redirect ignored]", d.dirURL, probeURL, res1.Status)
+		return false
+	}
+	wantStatus := d.det.posFor(tilde)
+	if res1.Status != wantStatus {
+		return false
+	}
+	controls := d.det.negativeControls()
+	if matched, why := matchesAnyFingerprint(fp1, controls); matched {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [REJECTED: identical to non-existent control; %s]", d.dirURL, probeURL, res1.Status, why)
+		return false
+	}
+	negFP := d.tildeNegativeControl(ctx, tilde)
+	var firstDiff responseDiff
+	if negFP != nil {
+		firstDiff = compareFingerprints(negFP, fp1)
+		if !firstDiff.Different {
+			d.s.logf("trace", "%s: probe %s -> HTTP %d [REJECTED: identical to non-existent prefix control; %s]", d.dirURL, probeURL, res1.Status, firstDiff.Reason)
+			return false
+		}
+	}
+
+	// Repeated validation of the candidate probe.
+	res2, fp2, err := d.probe(ctx, probeURL)
+	if err != nil || res2.Status != wantStatus || isCanonicalRedirect(res2, probeURL) {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [INCONCLUSIVE: repeated observation failed or changed status]", d.dirURL, probeURL, res1.Status)
+		return false
+	}
+	if matched, why := matchesAnyFingerprint(fp2, controls); matched {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [INCONCLUSIVE: repeated observation matched non-existent control; %s]", d.dirURL, probeURL, res2.Status, why)
+		return false
+	}
+	if negFP != nil {
+		if pd := compareFingerprints(negFP, fp2); !pd.Different {
+			d.s.logf("trace", "%s: probe %s -> HTTP %d [INCONCLUSIVE: repeated observation matched non-existent prefix control; %s]", d.dirURL, probeURL, res2.Status, pd.Reason)
+			return false
+		}
+	}
+	if repeatDiff := compareFingerprints(fp1, fp2); repeatDiff.Different {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [INCONCLUSIVE: repeated observations differed; %s]", d.dirURL, probeURL, res2.Status, repeatDiff.Reason)
+		return false
+	}
+	evidence := "status match differs from negative status"
+	if len(controls) > 0 {
+		evidence = compareFingerprints(controls[0], fp1).Reason
+	}
+	if negFP != nil {
+		evidence += "; differs from non-existent prefix control: " + firstDiff.Reason
+	}
+	d.s.logf("trace", "%s: probe %s -> HTTP %d [CONFIRMED: differs from non-existent controls (%s); repeated observations consistent]", d.dirURL, probeURL, res1.Status, evidence)
+	return true
 }
 
 // isNeg reports whether the probe behaved like a non-matching / non-existent
-// URL. Transport errors are also treated as "not found" so a flaky request can
-// never create a false positive.
-func (d *dirScan) isNeg(ctx context.Context, probeURL string) bool {
-	res, err := d.s.client.do(ctx, d.det.Method, probeURL)
-	return err != nil || res.Status == d.det.Neg
+// URL. Transport errors and responses indistinguishable from known non-existent
+// controls are treated as negative so they can never create false positives.
+func (d *dirScan) isNeg(ctx context.Context, tilde, probeURL string) bool {
+	res, fp, err := d.probe(ctx, probeURL)
+	if err != nil {
+		return true
+	}
+	if matched, why := matchesAnyFingerprint(fp, d.det.negativeControls()); matched {
+		d.s.logf("trace", "%s: probe %s -> HTTP %d [REJECTED: identical to non-existent control; %s]", d.dirURL, probeURL, res.Status, why)
+		return true
+	}
+	if negFP := d.tildeNegativeControl(ctx, tilde); negFP != nil {
+		if diff := compareFingerprints(negFP, fp); !diff.Different {
+			d.s.logf("trace", "%s: probe %s -> HTTP %d [REJECTED: identical to non-existent prefix control; %s]", d.dirURL, probeURL, res.Status, diff.Reason)
+			return true
+		}
+	}
+	if res.Status == d.det.Neg && d.det.posFor(tilde) != d.det.Neg {
+		return true
+	}
+	return false
 }
 
 // Candidate probe patterns for the filename part. Given the prefix "WEB" and
@@ -136,13 +267,13 @@ func (d *dirScan) probeFile(ctx context.Context, next, tilde string) {
 	if ctx.Err() != nil {
 		return
 	}
-	if !d.hit(ctx, d.patFileCandidate(next, tilde)) {
+	if !d.hit(ctx, tilde, d.patFileCandidate(next, tilde)) {
 		return
 	}
 
 	// Is the filename part complete?
-	if d.hit(ctx, d.patFileFull(next, tilde)) {
-		if !d.isNeg(ctx, d.patFileExact(next, tilde)) {
+	if d.hit(ctx, tilde, d.patFileFull(next, tilde)) {
+		if !d.isNeg(ctx, tilde, d.patFileExact(next, tilde)) {
 			d.emit(ctx, next, tilde, "")
 		}
 		// Look for an extension (.ASP, .CON, ...).
@@ -150,7 +281,7 @@ func (d *dirScan) probeFile(ctx context.Context, next, tilde string) {
 	}
 
 	// Short filename parts are at most 6 characters before the tilde.
-	if len(next) < 6 && !d.isNeg(ctx, d.patFileDeeper(next, tilde)) {
+	if len(next) < 6 && !d.isNeg(ctx, tilde, d.patFileDeeper(next, tilde)) {
 		d.enumFile(ctx, next, tilde)
 	}
 }
@@ -178,15 +309,15 @@ func (d *dirScan) probeExt(ctx context.Context, file, tilde, ext string) {
 	if ctx.Err() != nil {
 		return
 	}
-	if !d.hit(ctx, d.patExtCandidate(file, tilde, ext)) {
+	if !d.hit(ctx, tilde, d.patExtCandidate(file, tilde, ext)) {
 		return
 	}
-	if d.hit(ctx, d.patExtFull(file, tilde, ext)) {
-		if !d.isNeg(ctx, d.patExtExact(file, tilde, ext)) {
+	if d.hit(ctx, tilde, d.patExtFull(file, tilde, ext)) {
+		if !d.isNeg(ctx, tilde, d.patExtExact(file, tilde, ext)) {
 			d.emit(ctx, file, tilde, ext)
 		}
 	}
-	if len(ext) < 4 && !d.isNeg(ctx, d.patExtDeeper(file, tilde, ext)) {
+	if len(ext) < 4 && !d.isNeg(ctx, tilde, d.patExtDeeper(file, tilde, ext)) {
 		d.enumExt(ctx, file, tilde, ext)
 	}
 }
@@ -225,18 +356,19 @@ func (d *dirScan) emit(ctx context.Context, file, tilde, ext string) {
 	}
 
 	pattern, partial := makePattern(file, tilde, ext)
-	d.s.logf("debug", "%s: discovered short name candidate %s (%s)", d.dirURL, name, kind)
+	d.s.logf("debug", "%s: discovered short name candidate %s (%s) [CONFIRMED: response differed from non-existent controls across repeated probes]", d.dirURL, name, kind)
 	f := Finding{
-		Target:   d.target,
-		URL:      d.dirURL + escapeName(name) + trailing,
-		Dir:      d.dirPath,
-		Name:     name,
-		Pattern:  pattern,
-		Kind:     kind,
-		Partial:  partial,
-		Tilde:    tilde,
-		FilePart: file,
-		ExtPart:  ext,
+		Target:         d.target,
+		URL:            d.dirURL + escapeName(name) + trailing,
+		Dir:            d.dirPath,
+		Name:           name,
+		Pattern:        pattern,
+		Kind:           kind,
+		Partial:        partial,
+		Tilde:          tilde,
+		FilePart:       file,
+		ExtPart:        ext,
+		Classification: VerdictConfirmed,
 	}
 
 	// Try to recover the long filename from the wordlist.

@@ -18,9 +18,12 @@ import (
 
 // httpResult is the small subset of an HTTP response the scanner needs.
 type httpResult struct {
-	Status   int
-	Header   http.Header
-	Location string
+	Status        int
+	Header        http.Header
+	Location      string
+	Body          []byte // capped response body used for differential fingerprinting
+	Truncated     bool
+	ContentLength int64 // parsed Content-Length header, -1 when absent/invalid
 }
 
 // clientStats holds atomic counters shared by all requests of a scan.
@@ -304,13 +307,25 @@ func (c *client) once(ctx context.Context, method, rawURL string) (*httpResult, 
 	if c.trace != nil {
 		c.trace("< %d %s %s", resp.StatusCode, method, rawURL)
 	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyCapture+1))
+	truncated := len(body) > maxResponseBodyCapture
+	if truncated {
+		body = body[:maxResponseBodyCapture]
+	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
+	declared := int64(-1)
+	if resp.ContentLength >= 0 {
+		declared = resp.ContentLength
+	}
 
 	return &httpResult{
-		Status:   resp.StatusCode,
-		Header:   resp.Header,
-		Location: resp.Header.Get("Location"),
+		Status:        resp.StatusCode,
+		Header:        resp.Header,
+		Location:      resp.Header.Get("Location"),
+		Body:          body,
+		Truncated:     truncated,
+		ContentLength: declared,
 	}, nil, false
 }
 

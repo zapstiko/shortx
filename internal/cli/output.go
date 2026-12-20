@@ -340,6 +340,20 @@ func (r *reporter) onDetection(d scanner.DetectionInfo) {
 		if verbose >= 1 {
 			r.printCharsets(d)
 		}
+	case d.Error == "" && d.Classification == scanner.VerdictInconclusive:
+		b.paint(ansiYell+";1", "[?]")
+		b.add(" ")
+		if root {
+			b.paint(ansiYell+";1", "INCONCLUSIVE")
+		} else {
+			b.add(d.Dir + " ")
+			b.paint(ansiYell+";1", "INCONCLUSIVE")
+		}
+		if d.Reason != "" {
+			b.add(" — " + d.Reason)
+		}
+		col, plain := b.line()
+		r.line(false, col, plain)
 	case d.Error != "":
 		if root && !reachable {
 			return // the target itself was already reported as unreachable
@@ -494,8 +508,12 @@ func (r *reporter) onDone(s scanner.Summary) {
 	b.paint(ansiBCyan+";1", "[*]")
 	b.add(" ")
 	b.paint(ansiBold, "Finished")
-	b.add(fmt.Sprintf(" in %s · targets=%d vulnerable=%d findings=%d (files=%d dirs=%d resolved=%d) requests=%d retries=%d errors=%d",
-		dur, s.Targets, s.Vulnerable, s.Findings, s.Files, s.Dirs, s.Resolved, s.Requests, s.Retries, s.Errors))
+	inconclusive := ""
+	if s.Inconclusive > 0 {
+		inconclusive = fmt.Sprintf(" inconclusive=%d", s.Inconclusive)
+	}
+	b.add(fmt.Sprintf(" in %s · targets=%d vulnerable=%d findings=%d (files=%d dirs=%d resolved=%d) requests=%d retries=%d errors=%d%s",
+		dur, s.Targets, s.Vulnerable, s.Findings, s.Files, s.Dirs, s.Resolved, s.Requests, s.Retries, s.Errors, inconclusive))
 
 	r.line(false, "", "")
 	col, pl := b.line()

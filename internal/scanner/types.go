@@ -244,56 +244,66 @@ type Detection struct {
 	Neg       int               `json:"status_neg"`
 	FileChars map[string]string `json:"file_chars,omitempty"`
 	ExtChars  map[string]string `json:"ext_chars,omitempty"`
+
+	// Differential-analysis controls captured for this directory (unexported).
+	baseline      *responseFingerprint
+	tildeControls []*responseFingerprint
+	tildeNeg      map[string]*responseFingerprint
+	posByTilde    map[string]int
 }
 
 // DetectionInfo is reported for every directory that is probed.
 type DetectionInfo struct {
-	Target     string            `json:"target"`
-	URL        string            `json:"url"`
-	Dir        string            `json:"dir"`
-	Vulnerable bool              `json:"vulnerable"`
-	Method     string            `json:"method,omitempty"`
-	Suffix     string            `json:"suffix,omitempty"`
-	Tildes     []string          `json:"tildes,omitempty"`
-	StatusPos  int               `json:"status_pos,omitempty"`
-	StatusNeg  int               `json:"status_neg,omitempty"`
-	FileChars  map[string]string `json:"file_chars,omitempty"`
-	ExtChars   map[string]string `json:"ext_chars,omitempty"`
-	Error      string            `json:"error,omitempty"`
+	Target         string            `json:"target"`
+	URL            string            `json:"url"`
+	Dir            string            `json:"dir"`
+	Vulnerable     bool              `json:"vulnerable"`
+	Classification string            `json:"classification,omitempty"` // CONFIRMED, INCONCLUSIVE or REJECTED
+	Reason         string            `json:"reason,omitempty"`
+	Method         string            `json:"method,omitempty"`
+	Suffix         string            `json:"suffix,omitempty"`
+	Tildes         []string          `json:"tildes,omitempty"`
+	StatusPos      int               `json:"status_pos,omitempty"`
+	StatusNeg      int               `json:"status_neg,omitempty"`
+	FileChars      map[string]string `json:"file_chars,omitempty"`
+	ExtChars       map[string]string `json:"ext_chars,omitempty"`
+	Error          string            `json:"error,omitempty"`
 }
 
 // Finding is a single discovered 8.3 short name (optionally resolved to its
 // long filename).
 type Finding struct {
-	Target   string `json:"target"`
-	URL      string `json:"url"`
-	Dir      string `json:"dir"`
-	Name     string `json:"name"`
-	Pattern  string `json:"pattern"`
-	Kind     string `json:"kind"`
-	Partial  bool   `json:"partial"`
-	Tilde    string `json:"tilde"`
-	FilePart string `json:"file_part"`
-	ExtPart  string `json:"ext_part,omitempty"`
-	Resolved bool   `json:"resolved"`
-	FullName string `json:"fullname,omitempty"`
-	FullURL  string `json:"full_url,omitempty"`
+	Target         string `json:"target"`
+	URL            string `json:"url"`
+	Dir            string `json:"dir"`
+	Name           string `json:"name"`
+	Pattern        string `json:"pattern"`
+	Kind           string `json:"kind"`
+	Partial        bool   `json:"partial"`
+	Tilde          string `json:"tilde"`
+	FilePart       string `json:"file_part"`
+	ExtPart        string `json:"ext_part,omitempty"`
+	Resolved       bool   `json:"resolved"`
+	FullName       string `json:"fullname,omitempty"`
+	FullURL        string `json:"full_url,omitempty"`
+	Classification string `json:"classification,omitempty"` // CONFIRMED, INCONCLUSIVE or REJECTED
 }
 
 // Summary aggregates statistics for a whole Scan call.
 type Summary struct {
-	Targets    int   `json:"targets"`
-	Reachable  int   `json:"reachable"`
-	Vulnerable int   `json:"vulnerable"`
-	Skipped    int   `json:"skipped"`
-	Findings   int   `json:"findings"`
-	Files      int   `json:"files"`
-	Dirs       int   `json:"dirs"`
-	Resolved   int   `json:"resolved"`
-	Requests   int64 `json:"requests"`
-	Retries    int64 `json:"retries"`
-	Errors     int64 `json:"errors"`
-	DurationMs int64 `json:"duration_ms"`
+	Targets      int   `json:"targets"`
+	Reachable    int   `json:"reachable"`
+	Vulnerable   int   `json:"vulnerable"`
+	Skipped      int   `json:"skipped"`
+	Inconclusive int   `json:"inconclusive,omitempty"`
+	Findings     int   `json:"findings"`
+	Files        int   `json:"files"`
+	Dirs         int   `json:"dirs"`
+	Resolved     int   `json:"resolved"`
+	Requests     int64 `json:"requests"`
+	Retries      int64 `json:"retries"`
+	Errors       int64 `json:"errors"`
+	DurationMs   int64 `json:"duration_ms"`
 }
 
 // DirSummary reports the outcome of enumerating one directory.

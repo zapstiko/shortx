@@ -585,12 +585,16 @@ func TestCLIVerboseActivity(t *testing.T) {
 		"[trace] > OPTIONS " + base + "/*~1*/",
 		"[trace] < 200 OPTIONS " + base + "/*~1*/",
 		"baseline OPTIONS suffix=\"/\" -> HTTP 404",
-		"tilde check OPTIONS ~1 matched: HTTP 200 vs baseline 404",
+		"non-existent tilde control ~0 OPTIONS",
+		"non-existent prefix control",
+		"tilde check OPTIONS ~1 matched: HTTP 200 vs baseline 404 [CONFIRMED: differs from non-existent controls",
 		"tilde check OPTIONS ~2",
+		"[REJECTED:",
 		"discovered short name candidate WEB~1.CON (file)",
 		"resolving README against ",
 		"long-name candidate ",
 		"exists=",
+		"[CONFIRMED:",
 		"unresolved candidate README~1 (no long-name match)",
 		"confirmed WEB~1.CON -> web.config",
 		"file chars:",
@@ -682,19 +686,20 @@ func TestCLIJSON(t *testing.T) {
 		t.Fatal("WEB~1.CON finding event not emitted")
 	}
 	wantFinding := scanner.Finding{
-		Target:   target,
-		URL:      target + "WEB~1.CON",
-		Dir:      "/",
-		Name:     "WEB~1.CON",
-		Pattern:  "WEB~1.CON?",
-		Kind:     "file",
-		Partial:  true,
-		Tilde:    "~1",
-		FilePart: "WEB",
-		ExtPart:  ".CON",
-		Resolved: true,
-		FullName: "web.config",
-		FullURL:  target + "web.config",
+		Target:         target,
+		URL:            target + "WEB~1.CON",
+		Dir:            "/",
+		Name:           "WEB~1.CON",
+		Pattern:        "WEB~1.CON?",
+		Kind:           "file",
+		Partial:        true,
+		Tilde:          "~1",
+		FilePart:       "WEB",
+		ExtPart:        ".CON",
+		Resolved:       true,
+		FullName:       "web.config",
+		FullURL:        target + "web.config",
+		Classification: scanner.VerdictConfirmed,
 	}
 	if webFinding.Finding != wantFinding {
 		t.Errorf("WEB~1.CON finding =\n%+v\nwant\n%+v", webFinding.Finding, wantFinding)
@@ -1228,6 +1233,51 @@ func TestCLITorFlags(t *testing.T) {
 	code, out, errOut = runCLI(base, "--tor", "--tor-proxy", "127.0.0.1:1", "-t", "1", "--retries", "0", "--no-color")
 	if code != 1 || !strings.Contains(out, "SOCKS5/Tor proxy") {
 		t.Errorf("dead tor proxy: code=%d out=%q stderr=%q", code, out, errOut)
+	}
+}
+
+func TestCLIInconclusiveTarget(t *testing.T) {
+	// A server that returns the exact same page for every request (SPA/soft
+	// 404) must be reported as INCONCLUSIVE with the detection limitation, not
+	// as vulnerable and without any findings.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html><body>same page for every request</body></html>"))
+	}))
+	defer srv.Close()
+
+	code, out, errOut := runCLI(srv.URL, "--no-color", "-t", "3", "--retries", "0")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr=%q", code, errOut)
+	}
+	for _, want := range []string{
+		"[?] INCONCLUSIVE",
+		"identical responses for all requests",
+		"detection limitation",
+		"targets=1 vulnerable=0 findings=0",
+		"inconclusive=1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"[+] Vulnerable", "[FOUND]", "[CANDIDATE]", "[FILE]"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("inconclusive target output should not contain %q:\n%s", unwanted, out)
+		}
+	}
+
+	// JSON output reports the classified detection and inconclusive summary.
+	code, jout, errOut := runCLI(srv.URL, "--json", "-t", "3", "--retries", "0")
+	if code != 0 {
+		t.Fatalf("json exit code = %d, stderr=%q", code, errOut)
+	}
+	if !strings.Contains(jout, `"type":"detection"`) || !strings.Contains(jout, `"classification":"INCONCLUSIVE"`) ||
+		!strings.Contains(jout, `"reason":"server returned identical responses`) {
+		t.Errorf("JSON output missing INCONCLUSIVE detection classification:\n%s", jout)
+	}
+	if !strings.Contains(jout, `"inconclusive":1`) || strings.Contains(jout, `"type":"finding"`) {
+		t.Errorf("JSON output should report inconclusive=1 and no findings:\n%s", jout)
 	}
 }
 

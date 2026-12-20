@@ -193,12 +193,16 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 		queue = queue[1:]
 
 		di := DetectionInfo{Target: base, URL: task.url, Dir: "/" + task.rel}
-		det, derr := s.detect(ctx, task.url, task.prefer)
+		dres, derr := s.detect(ctx, task.url, task.prefer)
 		if ctx.Err() != nil {
 			break
 		}
+		det := dres.det
 		if derr != nil {
 			di.Error = derr.Error()
+		} else {
+			di.Classification = dres.verdict
+			di.Reason = dres.reason
 		}
 		if det != nil {
 			det.FileChars, det.ExtChars = s.buildCharsets(ctx, task.url, det)
@@ -218,8 +222,8 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 				targetVulnerable = true
 				sum.Vulnerable++
 			}
-			s.logf("debug", "%s: vulnerable (method=%s suffix=%q tildes=%v pos=%d neg=%d fileChars=%v extChars=%v)",
-				task.url, det.Method, det.Suffix, det.Tildes, det.Pos, det.Neg, det.FileChars, det.ExtChars)
+			s.logf("debug", "%s: vulnerable [CONFIRMED: %s] (method=%s suffix=%q tildes=%v pos=%d neg=%d fileChars=%v extChars=%v)",
+				task.url, dres.reason, det.Method, det.Suffix, det.Tildes, det.Pos, det.Neg, det.FileChars, det.ExtChars)
 		}
 		if s.events.OnDetection != nil {
 			s.events.OnDetection(di)
@@ -227,6 +231,10 @@ func (s *Scanner) scanTarget(ctx context.Context, target string, sum *Summary) {
 		if det == nil && derr == nil && task.depth == 0 {
 			// Not IIS-related or not vulnerable: ignore this target.
 			rootIgnored = true
+			if dres.verdict == VerdictInconclusive {
+				sum.Inconclusive++
+				s.logf("warn", "%s: detection INCONCLUSIVE — %s", task.url, dres.reason)
+			}
 		}
 		if det == nil || !di.Vulnerable || s.opts.DetectOnly {
 			continue

@@ -27,12 +27,17 @@ are statically linked (`CGO_ENABLED=0`).
 
 ## Features
 
-- **Automatic vulnerability detection** — finds a working HTTP method and path
-  suffix for wildcard probes, verifies that a real 8.3 name is behind a tilde
-  (guarding against patched servers), and identifies which tilde numbers
-  (`~1`–`~4`) are in use. Plain `http → https` or trailing-slash redirects are
-  never mistaken for 8.3 matches, and same-path redirects on the fingerprint
-  probe (for example `http://` → `https://` or a canonical host) are followed
+- **Differential vulnerability detection** — finds a working HTTP method and
+  path suffix for wildcard probes, then calibrates multiple non-existent
+  tilde-less baselines, impossible-tilde controls (`~0`, `~9`) and a random
+  non-existent prefix control. Candidate tilde responses must differ reliably
+  from all controls across repeated observations using status, normalized
+  length, relevant headers and a dynamically normalized body fingerprint.
+  Every result is classified `CONFIRMED`, `INCONCLUSIVE` or `REJECTED`;
+  servers returning identical responses for all requests are reported as
+  `INCONCLUSIVE` (detection limitation) instead of producing false positives.
+  Plain `http → https` or trailing-slash redirects are never mistaken for 8.3
+  matches, and same-path redirects on the fingerprint probe are followed
   automatically so the upgraded URL is enumerated.
 - **Adaptive character sets** — discovers which filename and extension
   characters actually exist before brute-forcing, which keeps the request count
@@ -212,6 +217,10 @@ How to read the results:
   output remains unfiltered and includes all findings; `-v` adds `log` events.
 - `[-] Not vulnerable ...` means the target is not IIS-related or not
   vulnerable; it is ignored (counted as `skipped` in the JSON summary).
+- `[?] INCONCLUSIVE — ...` means the server did not provide a reliable response
+  difference (for example it returns identical responses for every request, or
+  repeated observations/controls disagreed). ShortX reports the detection
+  limitation instead of guessing; the summary includes `inconclusive=N`.
 - `[!] Target redirects to ... — scan that URL instead` is shown for redirects
   that cannot be followed automatically (for example to `/login`). Same-path
   redirects such as `http://` → `https://` are followed silently and the
@@ -243,13 +252,24 @@ ShortX follows a four-stage process:
    `BPROPFIND`, `BPROPPATCH`, `X-MS-ENUMATTS`, `RPC_IN_DATA`,
    `RPC_OUT_DATA`, `SUBSCRIBE`, `UNSUBSCRIBE`, `NOTIFY`, `POLL`,
    `M-SEARCH`). The wildcard probes are:
-   - `/*7*/`, `/*9*/`, … — tilde-less wildcard patterns with digits 5–9
-     establish a baseline status for a non-matching request;
-   - `/*~1*/` … `/*~4*/` are compared against that baseline; a different status
-     means an 8.3 name with that tilde tail exists (Windows 2000+ only creates
-     tails `~1`–`~4`);
-   - `/*~0*/` (which can never exist) must behave differently, proving the
-     server is not simply rejecting every tilde pattern (patched behaviour).
+   - `/*7*/`, `/*9*/`, … — multiple (3) tilde-less wildcard baselines with
+     random digits 5–9 establish the non-existent response fingerprint;
+   - `/*~0*/` and `/*~9*/` (impossible tilde tails) are known non-existent
+     filename controls and must be consistent with each other;
+   - `/*~1*/` … `/*~4*/` are candidates: each must differ reliably from the
+     baseline and impossible-tilde controls, from a random non-existent prefix
+     control (`/<random6>*~N*/`), and across two repeated observations;
+   - responses are compared by HTTP status, normalized length, relevant
+     headers (`Content-Type`, `Location`, `Content-Disposition`,
+     `X-AspNet-Version`, `X-Powered-By`, …), and a body fingerprint after
+     dynamic content normalization (request path, timestamps, UUIDs, long
+     hex/numeric IDs, CSRF tokens); token similarity handles remaining small
+     dynamic differences;
+   - verdicts: `CONFIRMED` (reliable difference), `REJECTED` (identical to a
+     control / canonical redirect / patched behaviour), `INCONCLUSIVE`
+     (identical responses for all requests, unstable repeated observations or
+     controls that disagree). No candidate is ever confirmed without a
+     reliable difference.
 
 2. **Character set discovery.** With the working method and suffix, ShortX
    asks `/*<c>*~N*` and `/*~N*<c>*` for each candidate character to learn
@@ -279,10 +299,14 @@ ShortX follows a four-stage process:
    (extension mixing, e.g. `TEST~1.SOA` + stem `test` → `test.soap`). Each
    candidate is verified on the server:
    - `method` mode sends the unregistered `_` HTTP method; IIS answers
-     `405 Method Not Allowed` for existing paths and `404` otherwise.
-   - `status` mode compares the response against random non-existent paths that
-     use the same extension as the candidate (for example `.aspx` or `.config`).
-   - `auto` picks `method` when `_` returns `405`, otherwise `status`; if the
+     `405 Method Not Allowed` for existing paths and `404` otherwise. Responses
+     are compared against `_` requests for random non-existent paths with the
+     same extension, and confirmed candidates are re-checked.
+   - `status` mode compares the full response fingerprint (status, length,
+     headers, normalized body) against random non-existent paths that use the
+     same extension as the candidate (for example `.aspx` or `.config`).
+   - `auto` picks `method` only when `_` returns `405` and a known non-existent
+     control does not return `405`; otherwise it uses `status`. If the
      preferred oracle cannot confirm any candidate, it falls back to the other
      one. The mode may be omitted (`--autocomplete` / `-r` alone means `auto`).
 
@@ -456,8 +480,48 @@ Resolution caveats:
   in wordlist order and the first existing one wins. Put the most likely names
   first in your own wordlist.
 - `method` mode relies on IIS returning `405` for existing paths with an
-  unregistered method. If that does not hold, `status` mode is used, which is
-  more prone to false positives when the server returns custom error pages.
+  unregistered method. In auto mode a known non-existent `_` control is checked
+  first; if it also returns `405`, the oracle is rejected and status/fingerprint
+  comparison is used instead. Forced `method` mode still requires candidate
+  responses to differ from non-existent `_` controls.
+
+## Response differential analysis
+
+ShortX never trusts status codes or response length alone. For every response
+it builds a normalized fingerprint (`internal/scanner/diff.go`):
+
+- **HTTP status** and **normalized response length** (raw length is kept for
+  diagnostics / declared `Content-Length`);
+- **Relevant headers**: `Content-Type`, `Content-Disposition`, `Location`,
+  `Content-Encoding`, `Content-Range`, `Content-Language`, `Allow`,
+  `Accept-Ranges`, `Cache-Control`, `WWW-Authenticate`, `X-AspNet-Version`,
+  `X-AspNetMvc-Version`, `X-Powered-By` (volatile headers such as `Date`,
+  `Set-Cookie` and `ETag` are ignored);
+- **Body fingerprint**: FNV-1a hash of the dynamically normalized body, with
+  token-set similarity as a fallback for small dynamic differences.
+
+Dynamic normalization replaces the request URL/path (so reflected paths do not
+look different), CSRF/anti-forgery tokens, UUIDs, ISO/HTTP timestamps, clock
+times, long hex IDs and long numeric IDs before hashing.
+
+Known non-existent controls drive the verdicts:
+
+- 3 random tilde-less wildcard baselines (`*5*`–`*9*`) for calibration;
+- impossible-tilde controls `*~0*` and `*~9*`;
+- a random 6-character non-existent prefix control per tilde
+  (`/<random6>*~N*/`);
+- per-extension random non-existent paths for long-name resolution (`_`
+  method and `GET`).
+
+A candidate is **CONFIRMED** only when it differs reliably from every relevant
+control and repeated observations agree. It is **REJECTED** when it matches a
+non-existent control (for example a uniform tilde response, a patched server or
+a canonical redirect). It is **INCONCLUSIVE** when responses are identical for
+all requests, repeated observations differ, or controls disagree. Identical
+servers are reported as `INCONCLUSIVE` with an explicit detection limitation
+rather than as vulnerable, and no findings are generated. Use `-v` to see the
+per-candidate diagnostics (`CONFIRMED`, `REJECTED`, `INCONCLUSIVE`) with the
+status, length, body fingerprint and relevant-header comparison reasons.
 
 ## JSON output
 
@@ -467,18 +531,18 @@ finding; the summary reflects the sample scan above):
 
 ```json
 {"type":"target","url":"http://target.example/","server":"BaseHTTP Python/3.15.3, Microsoft-IIS/10.0","probe_status":404,"reachable":true}
-{"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
-{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config"}
+{"type":"detection","target":"http://target.example/","url":"http://target.example/","dir":"/","vulnerable":true,"classification":"CONFIRMED","reason":"candidate responses reliably differed from non-existent controls","method":"OPTIONS","suffix":"/","tildes":["~1"],"status_pos":200,"status_neg":404,"file_chars":{"~1":"ETAOINSRDLUMFWBG"},"ext_chars":{"~1":"TAONSHCMP"}}
+{"type":"finding","target":"http://target.example/","url":"http://target.example/WEB~1.CON","dir":"/","name":"WEB~1.CON","pattern":"WEB~1.CON?","kind":"file","partial":true,"tilde":"~1","file_part":"WEB","ext_part":".CON","resolved":true,"fullname":"web.config","full_url":"http://target.example/web.config","classification":"CONFIRMED"}
 {"type":"summary","targets":1,"reachable":1,"vulnerable":1,"skipped":0,"findings":12,"files":10,"dirs":2,"resolved":12,"requests":1541,"retries":0,"errors":0,"duration_ms":118}
 ```
 
 | Event `type` | Fields |
 | --- | --- |
 | `target` | `url`, `server`, `aspnet_version`, `powered_by`, `probe_status`, `reachable`, `redirect`, `redirect_followed`, `error` |
-| `detection` | `target`, `url`, `dir`, `vulnerable`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
-| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url` |
-| `log` | `level`, `message` (only with `-v` / `-vv`) |
-| `summary` | `targets`, `reachable`, `vulnerable`, `skipped`, `findings`, `files`, `dirs`, `resolved`, `requests`, `retries`, `errors`, `duration_ms` |
+| `detection` | `target`, `url`, `dir`, `vulnerable`, `classification` (`CONFIRMED`/`INCONCLUSIVE`/`REJECTED`), `reason`, `method`, `suffix`, `tildes`, `status_pos`, `status_neg`, `file_chars`, `ext_chars`, `error` |
+| `finding` | `target`, `url`, `dir`, `name`, `pattern`, `kind` (`file`/`dir`), `partial`, `tilde`, `file_part`, `ext_part`, `resolved`, `fullname`, `full_url`, `classification` |
+| `log` | `level`, `message` (only with `-v` / `-vv`; includes CONFIRMED/REJECTED/INCONCLUSIVE diagnostics) |
+| `summary` | `targets`, `reachable`, `vulnerable`, `skipped`, `inconclusive` (when > 0), `findings`, `files`, `dirs`, `resolved`, `requests`, `retries`, `errors`, `duration_ms` |
 
 `probe_status` is the HTTP status of the initial fingerprint request (the
 target URL with `.aspx` appended, e.g. `http://target.example/.aspx`), not a
@@ -571,8 +635,11 @@ limits, patched servers, forced methods and suffixes, detect-only mode,
 unreachable targets, `auto` (including oracle fallback)/`method`/`status`/`none`
 resolution modes, extension mixing (wordlist stems × built-in IIS extensions),
 skipped non-vulnerable targets, thorough IIS/WebDAV method detection,
-resolved-only default output with `[FOUND]`,
-verbose activity logging (`-v`), Tor/SOCKS5 routing, HTTP→HTTPS redirect
+response differential analysis (dynamic normalization, body/header/length/
+status comparison, repeated validation, INCONCLUSIVE identical-response
+limitation, REJECTED generic-tilde/soft-404 handling, unreliable method oracle
+rejection), resolved-only default output with `[FOUND]`, verbose activity
+logging (`-v`), Tor/SOCKS5 routing, HTTP→HTTPS redirect
 following and canonical-redirect rejection, character-set fallback, directory
 summaries, JSON/quiet/output-file behavior and CLI error handling.
 The updater has its own tests with a fake GitHub release server covering
